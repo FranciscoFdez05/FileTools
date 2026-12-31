@@ -19,7 +19,7 @@ function Assert($Condition, [string]$What) {
     if (-not $Condition) { throw "FALLO: $What" }
     Write-Host "ok  $What"
 }
-function Get-MainWindow { [FT.User32]::FindWindow("FileTools.Main", $null) }
+function Get-MainWindow { [FT.User32]::FindWindow("FileTools.Main", [NullString]::Value) }
 function Wait-Until([scriptblock]$Condition, [int]$Seconds = 20) {
     for ($i = 0; $i -lt $Seconds * 4; $i++) { if (& $Condition) { return $true }; Start-Sleep -Milliseconds 250 }
     return $false
