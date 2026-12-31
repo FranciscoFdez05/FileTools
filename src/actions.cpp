@@ -11,6 +11,8 @@
 #include "media.h"
 #include "ocr.h"
 #include "pdf.h"
+#include "pdfedit.h"
+#include "redact.h"
 #include "sendpanel.h"
 #include "shellutil.h"
 #include "vectorize.h"
@@ -23,6 +25,8 @@
 #include <algorithm>
 #include <cwctype>
 #include <map>
+#include <optional>
+#include <sstream>
 
 namespace {
 
@@ -107,6 +111,7 @@ JobResult ForEachFile(const std::vector<fs::path>& files, const Progress& progre
     int failed = 0;
     std::wstring firstError;
     for (size_t i = 0; i < files.size(); ++i) {
+        CheckCancelled();
         if (files.size() > 1) progress((int)i, (int)files.size());
         try {
             auto outs = fn(files[i]);
@@ -124,9 +129,9 @@ JobResult ForEachFile(const std::vector<fs::path>& files, const Progress& progre
     }
     if (r.outputs.empty()) {
         r.ok = false;
-        r.message = firstError.empty() ? L"No se generó ningún archivo" : firstError;
+        r.message = firstError.empty() ? T(L"No se generó ningún archivo") : firstError;
     } else if (failed) {
-        r.message = std::to_wstring(failed) + L" con error: " + firstError;
+        r.message = std::to_wstring(failed) + T(L" con error: ") + firstError;
     }
     return r;
 }
@@ -231,7 +236,7 @@ std::vector<fs::path> ConvertImage(const fs::path& f, const std::wstring& target
         return {out};
     }
     ImgFmt fmt;
-    if (!ParseImgFmt(target, fmt)) Fail(L"Formato no soportado");
+    if (!ParseImgFmt(target, fmt)) Fail(T(L"Formato no soportado"));
     Image img = LoadImageFile(f);
     fs::path out = OutPath(f, ImgFmtExt(fmt));
     EncodeOpts o;
@@ -253,8 +258,8 @@ JobResult CompressImages(const std::vector<fs::path>& files, const Progress& pro
         o.quality = 72;
         o.quantize = fmt == ImgFmt::Png;
         auto data = EncodeImage(img, fmt, o);
-        if (data.size() >= size) Fail(L"Ya está optimizada: no se pudo reducir más");
-        fs::path out = OutPath(f, ImgFmtExt(fmt), L"comprimido");
+        if (data.size() >= size) Fail(T(L"Ya está optimizada: no se pudo reducir más"));
+        fs::path out = OutPath(f, ImgFmtExt(fmt), T(L"comprimido"));
         WriteFileBytes(out, data);
         before += size;
         after += data.size();
@@ -266,7 +271,7 @@ JobResult CompressImages(const std::vector<fs::path>& files, const Progress& pro
 
 std::vector<fs::path> ImageOcr(const fs::path& f, std::wstring* text) {
     auto paras = OcrParagraphs(RunOcr(LoadImageFile(f)));
-    if (paras.empty()) Fail(L"No se encontró texto en la imagen");
+    if (paras.empty()) Fail(T(L"No se encontró texto en la imagen"));
     std::wstring all;
     for (auto& p : paras) all += p + L"\r\n\r\n";
     fs::path out = OutPath(f, L"txt");
@@ -285,9 +290,10 @@ std::vector<fs::path> PdfToImages(const fs::path& f, const std::wstring& target,
     EncodeOpts o;
     o.quality = Quality();
     uint32_t total = PdfPageCount(f);
+    std::optional<PartialFolder> created;
     if (total > 1) {
         folder = UniquePath(OutputDir(f), BaseNameOf(f) + L" (" + ToUpper(target) + L")", L"");
-        fs::create_directories(folder);
+        created.emplace(folder);
     }
     PdfRenderPages(f, 300, [&](uint32_t i, uint32_t count, Image&& page) {
         progress((int)i, (int)count);
@@ -296,80 +302,91 @@ std::vector<fs::path> PdfToImages(const fs::path& f, const std::wstring& target,
         SaveImage(page, out, fmt, o);
         if (count == 1) outs.push_back(out);
     });
-    if (!folder.empty()) outs.push_back(folder);
+    if (created) {
+        created->Keep();
+        outs.push_back(folder);
+    }
     return outs;
 }
 
-Doc PdfOcrDoc(const fs::path& f, const Progress& progress) {
+// The text embedded in the file; pages without a usable one (scans) are read with OCR.
+Doc PdfTextDoc(const fs::path& f, const Progress& progress) {
+    auto pages = PdfExtractText(f, progress);
+    if (pages.empty()) pages.resize(PdfPageCount(f));
+    if (std::any_of(pages.begin(), pages.end(), [](const PdfPageText& p) { return !p.reliable; })) {
+        PdfRenderPages(
+            f, 250,
+            [&](uint32_t i, uint32_t count, Image&& page) {
+                progress((int)i, (int)count);
+                pages[i].lines = RunOcr(page);
+            },
+            [&](uint32_t i) { return i < pages.size() && !pages[i].reliable; });
+    }
     Doc doc;
     bool anyText = false;
-    PdfRenderPages(f, 250, [&](uint32_t i, uint32_t count, Image&& page) {
-        progress((int)i, (int)count);
-        for (auto& p : OcrParagraphs(RunOcr(page))) {
+    for (size_t i = 0; i < pages.size(); ++i) {
+        for (auto& p : OcrParagraphs(pages[i].lines)) {
             doc.push_back(DocBlock::Paragraph(p));
             anyText = true;
         }
-        if (i + 1 < count) {
+        if (i + 1 < pages.size()) {
             DocBlock pb;
             pb.kind = DocBlock::PageBreak;
             doc.push_back(pb);
         }
-    });
-    if (!anyText) Fail(L"No se encontró texto en el PDF");
+    }
+    if (!anyText) Fail(T(L"No se encontró texto en el PDF"));
     return doc;
 }
 
-JobResult PdfRewrite(const std::vector<fs::path>& files, const Progress& progress, const wchar_t* suffix, double dpi,
-                     int quality, const std::function<void(Image&)>& transform, bool mustShrink) {
+JobResult CompressPdfs(const std::vector<fs::path>& files, const Progress& progress) {
     uint64_t before = 0, after = 0;
     auto r = ForEachFile(files, progress, [&](const fs::path& f) {
-        PdfWriter pdf;
-        AddPdfToPdf(pdf, f, dpi, quality, progress, transform);
-        std::string bytes = pdf.Build();
+        std::string bytes = PdfCompress(f, progress);
         uint64_t size = SizeOnDisk(f);
-        if (mustShrink && bytes.size() >= size) Fail(L"Ya está optimizado: no se pudo reducir más");
-        fs::path out = OutPath(f, L"pdf", suffix);
+        if (bytes.size() >= size) Fail(T(L"Ya está optimizado: no se pudo reducir más"));
+        fs::path out = OutPath(f, L"pdf", T(L"comprimido"));
         WriteFileBytes(out, bytes);
         before += size;
         after += bytes.size();
         return std::vector<fs::path>{out};
     });
-    if (mustShrink && r.ok && r.message.empty()) r.message = SizeChange(before, after);
+    if (r.ok && r.message.empty()) r.message = SizeChange(before, after);
     return r;
 }
 
 JobResult SplitPdfs(const std::vector<fs::path>& files, const Progress& progress) {
     return ForEachFile(files, progress, [&](const fs::path& f) {
-        fs::path folder = UniquePath(OutputDir(f), BaseNameOf(f) + L" (páginas)", L"");
-        fs::create_directories(folder);
-        PdfRenderPages(f, 200, [&](uint32_t i, uint32_t count, Image&& page) {
-            progress((int)i, (int)count);
-            PdfWriter pdf;
-            pdf.AddImagePage(page, 200, 85);
-            pdf.Save(folder / (BaseNameOf(f) + L" - " + Pad3(i + 1) + L".pdf"));
-        });
-        return std::vector<fs::path>{folder};
+        PartialFolder folder(UniquePath(OutputDir(f), BaseNameOf(f) + T(L" (páginas)"), L""));
+        PdfSplit(f, folder.Path(), BaseNameOf(f), progress);
+        folder.Keep();
+        return std::vector<fs::path>{folder.Path()};
     });
 }
 
 JobResult MergeToPdf(const std::vector<fs::path>& files, const Progress& progress) {
-    if (files.size() < 2) Fail(L"Suelta varios PDF o imágenes para unirlos");
+    if (files.size() < 2) Fail(T(L"Suelta varios PDF o imágenes para unirlos"));
     std::vector<fs::path> sorted = files;
     std::sort(sorted.begin(), sorted.end(), [](const fs::path& a, const fs::path& b) {
         return StrCmpLogicalW(a.filename().c_str(), b.filename().c_str()) < 0;
     });
-    PdfWriter pdf;
+    PdfMerger pdf;
     auto r = ForEachFile(sorted, progress, [&](const fs::path& f) {
-        if (KindOf(f) == Kind::Pdf) AddPdfToPdf(pdf, f, 200, 85, [](int, int) {});
-        else if (KindOf(f) == Kind::Image) AddImageToPdf(pdf, f);
-        else Fail(L"Sólo se pueden unir PDF e imágenes");
+        if (KindOf(f) == Kind::Pdf) {
+            pdf.AddPdf(f);
+        } else if (KindOf(f) == Kind::Image) {
+            PdfWriter page;
+            AddImageToPdf(page, f);
+            pdf.AddPdfBytes(page.Build(), WideToUtf8(f.filename().wstring()));
+        } else {
+            Fail(T(L"Sólo se pueden unir PDF e imágenes"));
+        }
         return std::vector<fs::path>{f};
     });
     if (pdf.PageCount() == 0) return r;
-    fs::path out = OutPath(sorted[0], L"pdf", L"unido");
-    pdf.Save(out);
-    r.outputs = {out};
-    r.message = std::to_wstring(pdf.PageCount()) + L" páginas";
+    r.outputs = {pdf.Save(OutPath(sorted[0], L"pdf", T(L"unido")))};
+    std::wstring skipped = r.message;  // files that could not be added
+    r.message = std::to_wstring(pdf.PageCount()) + T(L" páginas") + (skipped.empty() ? L"" : L" · " + skipped);
     return r;
 }
 
@@ -384,10 +401,9 @@ fs::path ArchiveFromItems(const std::vector<fs::path>& items, const std::wstring
         if (f.parent_path() == parent) names.push_back(f.filename().wstring());
     std::wstring base = items.size() == 1 ? (fs::is_directory(items[0]) ? items[0].filename().wstring()
                                                                         : BaseNameOf(items[0]))
-                                          : (parent.filename().empty() ? L"Archivo" : parent.filename().wstring());
+                                          : (parent.filename().empty() ? T(L"Archivo") : parent.filename().wstring());
     fs::path out = UniquePath(OutputDir(items[0]), base, ArchiveExt(target));
-    CreateArchive(out, parent, names);
-    return out;
+    return CreateArchive(out, parent, names);
 }
 
 std::vector<fs::path> ConvertArchive(const fs::path& f, const std::wstring& target) {
@@ -397,10 +413,9 @@ std::vector<fs::path> ConvertArchive(const fs::path& f, const std::wstring& targ
         ExtractArchive(f, tmp);
         std::vector<std::wstring> names;
         for (auto& e : fs::directory_iterator(tmp)) names.push_back(e.path().filename().wstring());
-        if (names.empty()) Fail(L"El archivo está vacío");
+        if (names.empty()) Fail(T(L"El archivo está vacío"));
         fs::path out = UniquePath(OutputDir(f), BaseNameOf(f), ArchiveExt(target));
-        CreateArchive(out, tmp, names);
-        outs.push_back(out);
+        outs.push_back(CreateArchive(out, tmp, names));
     } catch (...) {
         std::error_code ec;
         fs::remove_all(tmp, ec);
@@ -415,9 +430,7 @@ std::vector<fs::path> ConvertArchive(const fs::path& f, const std::wstring& targ
 
 std::vector<fs::path> FfmpegTool(const fs::path& f, const std::wstring& args, const std::wstring& ext,
                                  const wchar_t* suffix) {
-    fs::path out = OutPath(f, ext, suffix);
-    Ffmpeg(f, args, out);
-    return {out};
+    return {Ffmpeg(f, args, OutPath(f, ext, suffix))};
 }
 
 JobResult MediaCompress(const std::vector<fs::path>& files, const Progress& progress) {
@@ -427,14 +440,38 @@ JobResult MediaCompress(const std::vector<fs::path>& files, const Progress& prog
         auto outs = video ? FfmpegTool(f,
                                        L"-c:v libx264 -preset medium -crf 28 -vf \"scale='min(1920,iw)':-2\" "
                                        L"-pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart",
-                                       L"mp4", L"comprimido")
-                          : FfmpegTool(f, L"-vn -c:a libmp3lame -b:a 128k", L"mp3", L"comprimido");
-        before += SizeOnDisk(f);
-        after += SizeOnDisk(outs[0]);
+                                       L"mp4", T(L"comprimido"))
+                          : FfmpegTool(f, L"-vn -c:a libmp3lame -b:a 128k", L"mp3", T(L"comprimido"));
+        uint64_t size = SizeOnDisk(f), smaller = SizeOnDisk(outs[0]);
+        if (smaller >= size) {
+            std::error_code ec;
+            fs::remove(outs[0], ec);
+            Fail(T(L"Ya está optimizado: no se pudo reducir más"));
+        }
+        before += size;
+        after += smaller;
         return outs;
     });
-    if (r.ok && r.message.empty() && after < before) r.message = SizeChange(before, after);
+    if (r.ok && r.message.empty()) r.message = SizeChange(before, after);
     return r;
+}
+
+// "webp:80:1920": format, quality and longest side (0 = keep).
+JobResult RunPreset(const std::string& spec, const std::vector<fs::path>& files, const Progress& progress) {
+    size_t a = spec.find(':'), b = a == std::string::npos ? a : spec.find(':', a + 1);
+    ImgFmt fmt;
+    if (b == std::string::npos || !ParseImgFmt(Utf8ToWide(spec.substr(0, a)), fmt)) Fail(T(L"Acción desconocida"));
+    EncodeOpts opts;
+    opts.quality = std::clamp(atoi(spec.c_str() + a + 1), 1, 100);
+    uint32_t side = uint32_t(std::clamp(atoi(spec.c_str() + b + 1), 0, 16384));
+    return ForEachFile(files, progress, [&](const fs::path& f) {
+        if (KindOf(f) != Kind::Image) Fail(T(L"Los preajustes solo se aplican a imágenes"));
+        Image img = LoadImageFile(f);
+        if (side) img = FitWithin(img, side);
+        fs::path out = OutPath(f, ImgFmtExt(fmt));
+        SaveImage(img, out, fmt, opts);
+        return std::vector<fs::path>{out};
+    });
 }
 
 JobResult Convert(const std::wstring& target, const std::vector<fs::path>& files, const Progress& progress) {
@@ -453,7 +490,7 @@ JobResult Convert(const std::wstring& target, const std::vector<fs::path>& files
                 if (target == L"jpg" || target == L"png") return PdfToImages(f, target, progress);
                 {
                     fs::path out = OutPath(f, target);
-                    WriteDocument(out, PdfOcrDoc(f, progress));
+                    WriteDocument(out, PdfTextDoc(f, progress));
                     return {out};
                 }
             case Kind::Document: {
@@ -463,20 +500,18 @@ JobResult Convert(const std::wstring& target, const std::vector<fs::path>& files
             }
             case Kind::Audio:
             case Kind::Video: {
-                fs::path out = OutPath(f, target);
-                Ffmpeg(f, FfmpegArgsFor(target, KindOf(f) == Kind::Video), out);
-                return {out};
+                return {Ffmpeg(f, FfmpegArgsFor(target, KindOf(f) == Kind::Video), OutPath(f, target))};
             }
             case Kind::Archive: return ConvertArchive(f, target);
             case Kind::Folder: return {ArchiveFromItems({f}, target)};
-            default: Fail(L"No hay conversión para este tipo de archivo");
+            default: Fail(T(L"No hay conversión para este tipo de archivo"));
         }
     });
 }
 
 std::wstring Thousands(uint64_t v) {
     std::wstring s = std::to_wstring(v);
-    for (int i = (int)s.size() - 3; i > 0; i -= 3) s.insert(i, L".");
+    for (int i = (int)s.size() - 3; i > 0; i -= 3) s.insert(i, EnglishUi() ? L"," : L".");
     return s;
 }
 
@@ -499,12 +534,13 @@ JobResult HashSheet(const std::vector<fs::path>& files, const Progress& progress
                 items.push_back({it->path(), (f.filename() / fs::relative(it->path(), f, ec)).wstring()});
         }
     }
-    if (items.empty()) Fail(L"No hay archivos de los que calcular el hash");
+    if (items.empty()) Fail(T(L"No hay archivos de los que calcular el hash"));
     auto sheet = std::make_shared<InfoSheet>();
     sheet->type = InfoSheet::Hash;
     sheet->files = files;
     int failed = 0;
     for (size_t i = 0; i < items.size(); ++i) {
+        CheckCancelled();
         progress((int)i, (int)items.size());
         try {
             auto rows = FileHashes(items[i].first, items[i].second);
@@ -514,16 +550,16 @@ JobResult HashSheet(const std::vector<fs::path>& files, const Progress& progress
             sheet->rows.push_back({items[i].second, L"Error", e.message});
         }
     }
-    std::wstring what = items.size() == 1 ? items[0].second : std::to_wstring(items.size()) + L" archivos";
+    std::wstring what = items.size() == 1 ? items[0].second : std::to_wstring(items.size()) + T(L" archivos");
     sheet->title = L"Hash · " + what;
     sheet->summary = L"MD5 · SHA-1 · SHA-256 · SHA-512" +
-                     (items.size() > 1 ? L" · " + std::to_wstring(items.size()) + L" archivos" : std::wstring()) +
-                     (items.size() >= kMaxFiles ? L" (límite alcanzado)" : L"") +
-                     (failed ? L" · " + std::to_wstring(failed) + L" sin leer" : std::wstring());
-    sheet->note = L"Doble clic en una fila para copiar su valor";
+                     (items.size() > 1 ? L" · " + std::to_wstring(items.size()) + T(L" archivos") : std::wstring()) +
+                     (items.size() >= kMaxFiles ? T(L" (límite alcanzado)") : L"") +
+                     (failed ? L" · " + std::to_wstring(failed) + T(L" sin leer") : std::wstring());
+    sheet->note = T(L"Doble clic en una fila para copiar su valor");
     JobResult r;
     r.sheet = sheet;
-    r.message = L"Hash calculado";
+    r.message = T(L"Hash calculado");
     return r;
 }
 
@@ -544,17 +580,17 @@ JobResult MetadataSheet(const std::vector<fs::path>& files, const Progress& prog
         std::error_code ec;
         if (!fs::is_directory(files[i], ec)) sheet->canStrip = true;
     }
-    std::wstring what = count == 1 ? files[0].filename().wstring() : std::to_wstring(count) + L" archivos";
-    sheet->title = L"Metadatos · " + what;
-    sheet->summary = std::to_wstring(sheet->rows.size()) + L" propiedades" +
-                     (exifTool ? L" · ExifTool: " + std::to_wstring(exifTags) + L" etiquetas" : std::wstring()) +
-                     (files.size() > count ? L" · sólo los primeros " + std::to_wstring(count) + L" archivos"
+    std::wstring what = count == 1 ? files[0].filename().wstring() : std::to_wstring(count) + T(L" archivos");
+    sheet->title = T(L"Metadatos · ") + what;
+    sheet->summary = std::to_wstring(sheet->rows.size()) + T(L" propiedades") +
+                     (exifTool ? L" · ExifTool: " + std::to_wstring(exifTags) + T(L" etiquetas") : std::wstring()) +
+                     (files.size() > count ? T(L" · sólo los primeros ") + std::to_wstring(count) + T(L" archivos")
                                            : std::wstring());
-    sheet->note = exifTool ? L"Doble clic en una fila para copiar su valor"
-                           : L"Conecta ExifTool (botón de arriba) para ver todos los metadatos";
+    sheet->note = exifTool ? T(L"Doble clic en una fila para copiar su valor")
+                           : T(L"Conecta ExifTool (botón de arriba) para ver todos los metadatos");
     JobResult r;
     r.sheet = sheet;
-    r.message = L"Metadatos leídos";
+    r.message = T(L"Metadatos leídos");
     return r;
 }
 
@@ -563,18 +599,18 @@ std::vector<fs::path> StripFile(const fs::path& f, const Progress& progress, std
     Kind kind = KindOf(f);
     std::wstring ext = CanonicalExt(f);
     std::wstring exifError;
-    if (kind == Kind::Folder) Fail(L"Las carpetas no tienen metadatos que quitar");
+    if (kind == Kind::Folder) Fail(T(L"Las carpetas no tienen metadatos que quitar"));
     if (IsOfficeExt(ext)) {
-        fs::path out = OutPath(f, ext, L"sin metadatos");
+        fs::path out = OutPath(f, ext, T(L"sin metadatos"));
         StripOfficeMetadata(f, out);
-        note = L"Autor, empresa, fechas y propiedades borrados";
+        note = T(L"Autor, empresa, fechas y propiedades borrados");
         return {out};
     }
     if (kind == Kind::Image) {
         ImgFmt fmt = SameFormat(f);
-        fs::path out = OutPath(f, ImgFmtExt(fmt), L"sin metadatos");
+        fs::path out = OutPath(f, ImgFmtExt(fmt), T(L"sin metadatos"));
         if (CanonicalExt(f) == ImgFmtExt(fmt) && StripMetadataLossless(f, out)) return {out};
-        fs::path exifOut = OutPath(f, ExtOf(f), L"sin metadatos");
+        fs::path exifOut = OutPath(f, ExtOf(f), T(L"sin metadatos"));
         if (StripWithExifTool(f, exifOut, true, exifError)) return {exifOut};
         EncodeOpts o;
         o.quality = 95;
@@ -582,36 +618,31 @@ std::vector<fs::path> StripFile(const fs::path& f, const Progress& progress, std
         return {out};
     }
     if (kind == Kind::Pdf) {
-        // ExifTool only hides PDF metadata (the old revision stays in the file), so rebuild the pages instead.
-        PdfWriter pdf;
-        AddPdfToPdf(pdf, f, 200, 88, progress);
-        fs::path out = OutPath(f, L"pdf", L"sin metadatos");
-        pdf.Save(out);
-        note = L"Páginas rasterizadas a 200 ppp";
-        return {out};
+        // ExifTool only hides PDF metadata (the old revision stays in the file); qpdf writes the file anew.
+        return {PdfStripMetadata(f, OutPath(f, L"pdf", T(L"sin metadatos")))};
     }
     if (kind == Kind::Audio || kind == Kind::Video) {
         if (!FfmpegPath().empty())
             return FfmpegTool(f,
                               L"-map 0:v? -map 0:a? -map 0:s? -c copy -map_metadata -1 -map_chapters -1 "
                               L"-fflags +bitexact",
-                              ext, L"sin metadatos");
-        fs::path out = OutPath(f, ExtOf(f), L"sin metadatos");
+                              ext, T(L"sin metadatos"));
+        fs::path out = OutPath(f, ExtOf(f), T(L"sin metadatos"));
         if (StripWithExifTool(f, out, false, exifError)) return {out};
-        Fail(L"Para quitar metadatos de audio y vídeo instala ffmpeg (winget install Gyan.FFmpeg) o ExifTool");
+        Fail(T(L"Para quitar metadatos de audio y vídeo instala ffmpeg (winget install Gyan.FFmpeg) o ExifTool"));
     }
-    fs::path out = OutPath(f, ExtOf(f), L"sin metadatos");
+    fs::path out = OutPath(f, ExtOf(f), T(L"sin metadatos"));
     if (StripWithExifTool(f, out, false, exifError)) return {out};
     if (HasAlternateStreams(f)) {
         // Nothing embedded, but copying the bytes drops NTFS streams such as where it was downloaded from.
         WriteFileBytes(out, ReadFileBytes(f));
-        note = L"Quitado el origen de descarga";
+        note = T(L"Quitado el origen de descarga");
         return {out};
     }
     if (ExifToolPath().empty())
-        Fail(L"No se reconocen metadatos en este archivo. Para más formatos instala ExifTool: winget install "
-             L"OliverBetz.ExifTool");
-    Fail(L"Este archivo no tiene metadatos que se puedan quitar (" + exifError + L")");
+        Fail(T(L"No se reconocen metadatos en este archivo. Para más formatos instala ExifTool: winget install "
+             L"OliverBetz.ExifTool"));
+    Fail(T(L"Este archivo no tiene metadatos que se puedan quitar (") + exifError + L")");
 }
 
 JobResult Tool(const std::string& tool, const std::vector<fs::path>& files, const Progress& progress) {
@@ -637,7 +668,7 @@ JobResult Tool(const std::string& tool, const std::vector<fs::path>& files, cons
                 }
             }
         }
-        return JobResult{true, {}, Thousands(count) + L" archivos · " + FormatSize(bytes)};
+        return JobResult{true, {}, Thousands(count) + T(L" archivos · ") + FormatSize(bytes)};
     }
     if (kind == Kind::Document) {
         if (tool == "count") {
@@ -656,11 +687,11 @@ JobResult Tool(const std::string& tool, const std::vector<fs::path>& files, cons
                     }
                 }
             }
-            return JobResult{true, {}, Thousands(words) + L" palabras · " + Thousands(chars) + L" caracteres · " +
-                                           Thousands(paras) + L" párrafos"};
+            return JobResult{true, {}, Thousands(words) + T(L" palabras · ") + Thousands(chars) + T(L" caracteres · ") +
+                                           Thousands(paras) + T(L" párrafos")};
         }
         if (tool == "merge") {
-            if (files.size() < 2) Fail(L"Suelta varios documentos para unirlos");
+            if (files.size() < 2) Fail(T(L"Suelta varios documentos para unirlos"));
             std::vector<fs::path> sorted = files;
             std::sort(sorted.begin(), sorted.end(), [](const fs::path& a, const fs::path& b) {
                 return StrCmpLogicalW(a.filename().c_str(), b.filename().c_str()) < 0;
@@ -676,80 +707,82 @@ JobResult Tool(const std::string& tool, const std::vector<fs::path>& files, cons
                 Doc d = ReadDocument(sorted[i]);
                 all.insert(all.end(), d.begin(), d.end());
             }
-            fs::path out = OutPath(sorted[0], L"docx", L"unido");
+            fs::path out = OutPath(sorted[0], L"docx", T(L"unido"));
             WriteDocument(out, all);
-            return JobResult{true, {out}, std::to_wstring(sorted.size()) + L" documentos"};
+            return JobResult{true, {out}, std::to_wstring(sorted.size()) + T(L" documentos")};
         }
     }
     if (kind == Kind::Image) {
         if (tool == "compress") return CompressImages(files, progress);
         if (tool == "nobg")
             return ForEachFile(files, progress, [](const fs::path& f) {
-                fs::path out = OutPath(f, L"png", L"sin fondo");
+                fs::path out = OutPath(f, L"png", T(L"sin fondo"));
                 SaveImage(RemoveBackground(LoadImageFile(f)), out, ImgFmt::Png);
                 return std::vector<fs::path>{out};
             });
         if (tool == "background")
             return ForEachFile(files, progress, [](const fs::path& f) {
-                fs::path out = OutPath(f, L"png", L"fondo");
+                fs::path out = OutPath(f, L"png", T(L"fondo"));
                 SaveImage(AddBackdrop(LoadImageFile(f)), out, ImgFmt::Png);
                 return std::vector<fs::path>{out};
             });
         if (tool == "crop")
             return ForEachFile(files, progress, [](const fs::path& f) {
                 Image cropped;
-                if (!AutoCrop(LoadImageFile(f), cropped)) Fail(L"No hay bordes que recortar");
-                return std::vector<fs::path>{SaveEdited(cropped, f, L"recortado")};
+                if (!AutoCrop(LoadImageFile(f), cropped)) Fail(T(L"No hay bordes que recortar"));
+                return std::vector<fs::path>{SaveEdited(cropped, f, T(L"recortado"))};
             });
         if (tool == "redact") {
             int total = 0;
             auto r = ForEachFile(files, progress, [&](const fs::path& f) {
                 Image img = LoadImageFile(f);
                 int n = RedactSensitive(img, RunOcr(img));
-                if (n == 0) Fail(L"No se encontraron datos sensibles (correos, teléfonos, números, IBAN)");
+                if (n == 0) Fail(T(L"No se encontraron datos sensibles (correos, teléfonos, números, IBAN)"));
                 total += n;
-                return std::vector<fs::path>{SaveEdited(img, f, L"censurado")};
+                return std::vector<fs::path>{SaveEdited(img, f, T(L"censurado"))};
             });
-            if (r.ok && r.message.empty()) r.message = std::to_wstring(total) + L" elementos ocultados";
+            if (r.ok && r.message.empty()) r.message = std::to_wstring(total) + T(L" elementos ocultados");
             return r;
         }
         if (tool == "rotate")
             return ForEachFile(files, progress, [](const fs::path& f) {
-                return std::vector<fs::path>{SaveEdited(Rotate90(LoadImageFile(f)), f, L"rotado")};
+                return std::vector<fs::path>{SaveEdited(Rotate90(LoadImageFile(f)), f, T(L"rotado"))};
             });
         if (tool == "ocr") {
             std::wstring text;
             auto r = ForEachFile(files, progress, [&](const fs::path& f) { return ImageOcr(f, &text); });
-            if (r.ok && CopyTextToClipboard(nullptr, text) && r.message.empty()) r.message = L"Texto copiado al portapapeles";
+            if (r.ok && CopyTextToClipboard(nullptr, text) && r.message.empty()) r.message = T(L"Texto copiado al portapapeles");
             return r;
         }
     }
     if (kind == Kind::Pdf) {
-        if (tool == "compress") return PdfRewrite(files, progress, L"comprimido", 110, 60, nullptr, true);
+        if (tool == "compress") return CompressPdfs(files, progress);
         if (tool == "split") return SplitPdfs(files, progress);
         if (tool == "merge") return MergeToPdf(files, progress);
         if (tool == "rotate")
-            return PdfRewrite(files, progress, L"rotado", 200, 88, [](Image& p) { p = Rotate90(p); }, false);
+            return ForEachFile(files, progress, [](const fs::path& f) {
+                return std::vector<fs::path>{PdfRotate(f, OutPath(f, L"pdf", T(L"rotado")))};
+            });
         if (tool == "redact") {
             int total = 0;
-            auto r = PdfRewrite(
-                files, progress, L"censurado", 200, 88, [&](Image& p) { total += RedactSensitive(p, RunOcr(p)); },
-                false);
-            if (r.ok && total == 0) {
-                for (auto& o : r.outputs) {
-                    std::error_code ec;
-                    fs::remove(o, ec);
-                }
-                r = JobResult{false, {}, L"No se encontraron datos sensibles (correos, teléfonos, números, IBAN)"};
-            } else if (r.ok && r.message.empty()) {
-                r.message = std::to_wstring(total) + L" elementos ocultados";
-            }
+            auto r = ForEachFile(files, progress, [&](const fs::path& f) {
+                // Rendered on purpose: covered text must not survive underneath.
+                PdfWriter pdf;
+                int found = 0;
+                AddPdfToPdf(pdf, f, 200, 88, progress, [&](Image& p) { found += RedactSensitive(p, RunOcr(p)); });
+                if (!found) Fail(T(L"No se encontraron datos sensibles (correos, teléfonos, números, IBAN)"));
+                total += found;
+                fs::path out = OutPath(f, L"pdf", T(L"censurado"));
+                pdf.Save(out);
+                return std::vector<fs::path>{out};
+            });
+            if (r.ok && r.message.empty()) r.message = std::to_wstring(total) + T(L" elementos ocultados");
             return r;
         }
         if (tool == "ocr")
             return ForEachFile(files, progress, [&](const fs::path& f) {
                 fs::path out = OutPath(f, L"txt");
-                WriteDocument(out, PdfOcrDoc(f, progress));
+                WriteDocument(out, PdfTextDoc(f, progress));
                 return std::vector<fs::path>{out};
             });
     }
@@ -757,23 +790,23 @@ JobResult Tool(const std::string& tool, const std::vector<fs::path>& files, cons
         if (tool == "compress") return MediaCompress(files, progress);
         return ForEachFile(files, progress, [&](const fs::path& f) -> std::vector<fs::path> {
             std::wstring ext = CanonicalExt(f);
-            if (tool == "mute") return FfmpegTool(f, L"-c:v copy -an", ext, L"sin audio");
+            if (tool == "mute") return FfmpegTool(f, L"-c:v copy -an", ext, T(L"sin audio"));
             if (tool == "audio") return FfmpegTool(f, L"-vn -c:a aac -b:a 192k", L"m4a", L"");
             if (tool == "gif") return FfmpegTool(f, FfmpegArgsFor(L"gif", true), L"gif", L"");
             if (tool == "rotate")
-                return FfmpegTool(f, L"-vf transpose=1 " + FfmpegArgsFor(ext, true), ext, L"rotado");
-            if (tool == "frame") return FfmpegTool(f, L"-vf thumbnail -frames:v 1 -q:v 2", L"jpg", L"fotograma");
+                return FfmpegTool(f, L"-vf transpose=1 " + FfmpegArgsFor(ext, true), ext, T(L"rotado"));
+            if (tool == "frame") return FfmpegTool(f, L"-vf thumbnail -frames:v 1 -q:v 2", L"jpg", T(L"fotograma"));
             if (tool == "normalize")
                 return FfmpegTool(f, L"-af loudnorm=I=-16:TP=-1.5:LRA=11 " + FfmpegArgsFor(ext, false), ext,
-                                  L"normalizado");
+                                  T(L"normalizado"));
             if (tool == "mono") return FfmpegTool(f, L"-ac 1 " + FfmpegArgsFor(ext, false), ext, L"mono");
             if (tool == "silence")
                 return FfmpegTool(f,
                                   L"-af silenceremove=start_periods=1:start_threshold=-50dB:stop_periods=-1:stop_"
                                   L"threshold=-50dB:stop_duration=0.6 " +
                                       FfmpegArgsFor(ext, false),
-                                  ext, L"sin silencios");
-            Fail(L"Herramienta desconocida");
+                                  ext, T(L"sin silencios"));
+            Fail(T(L"Herramienta desconocida"));
         });
     }
     if (kind == Kind::Archive && tool == "extract")
@@ -782,7 +815,7 @@ JobResult Tool(const std::string& tool, const std::vector<fs::path>& files, cons
             ExtractArchive(f, dest);
             return std::vector<fs::path>{dest};
         });
-    Fail(L"Esta herramienta no admite este tipo de archivo");
+    Fail(T(L"Esta herramienta no admite este tipo de archivo"));
 }
 
 }  // namespace
@@ -809,6 +842,33 @@ bool LooksLikeText(const fs::path& p) {
 }
 }  // namespace
 
+// Stored as "format:quality:side:enabled" entries separated by '|'.
+std::vector<ImagePreset> LoadPresets() {
+    std::vector<ImagePreset> out = {{L"webp", 80, 1920}, {L"jpg", 85, 1280}, {L"avif", 60, 0}};
+    std::wstringstream all(ReadSettingString(L"Presets"));
+    std::wstring entry;
+    for (auto& p : out) {
+        if (!std::getline(all, entry, L'|')) break;
+        wchar_t format[8] = {};
+        int quality = 0, side = 0, enabled = 0;
+        ImgFmt fmt;
+        if (swscanf_s(entry.c_str(), L"%7[a-z]:%d:%d:%d", format, unsigned(std::size(format)), &quality, &side,
+                      &enabled) != 4 ||
+            !ParseImgFmt(format, fmt))
+            continue;
+        p = {format, std::clamp(quality, 1, 100), std::clamp(side, 0, 16384), enabled != 0};
+    }
+    return out;
+}
+
+void SavePresets(const std::vector<ImagePreset>& presets) {
+    std::wstring all;
+    for (const auto& p : presets)
+        all += (all.empty() ? L"" : L"|") + p.format + L":" + std::to_wstring(p.quality) + L":" +
+               std::to_wstring(p.maxSide) + L":" + (p.enabled ? L"1" : L"0");
+    WriteSettingString(L"Presets", all);
+}
+
 Kind KindOf(const fs::path& p) {
     std::error_code ec;
     if (fs::is_directory(p, ec)) return Kind::Folder;
@@ -826,22 +886,22 @@ Kind KindOf(const fs::path& p) {
 
 const wchar_t* ModeName(Mode m) {
     switch (m) {
-        case Mode::Convert: return L"CONVERTIR";
-        case Mode::Tools: return L"HERRAMIENTAS";
-        case Mode::Actions: return L"ACCIONES";
-        case Mode::Launcher: return L"LANZADERA";
+        case Mode::Convert: return T(L"CONVERTIR");
+        case Mode::Tools: return T(L"HERRAMIENTAS");
+        case Mode::Actions: return T(L"ACCIONES");
+        case Mode::Launcher: return T(L"LANZADERA");
     }
     return L"";
 }
 
 static std::vector<ActionDef> LauncherActions() {
-    std::vector<ActionDef> out = {{"cap:region", L"REGIÓN", kGlyphScreenshot, true},
-                                  {"cap:window", L"VENTANA", kGlyphWindow, true},
-                                  {"cap:screen", L"PANTALLA", kGlyphDesktop, true}};
+    std::vector<ActionDef> out = {{"cap:region", T(L"REGIÓN"), kGlyphScreenshot, true},
+                                  {"cap:window", T(L"VENTANA"), kGlyphWindow, true},
+                                  {"cap:screen", T(L"PANTALLA"), kGlyphDesktop, true}};
     std::vector<LauncherApp> apps = LauncherApps();
     for (size_t i = 0; i < apps.size(); ++i)
         out.push_back({"app:" + std::to_string(i), apps[i].name, 0, true, apps[i].path});
-    if (apps.size() < kMaxLauncherApps) out.push_back({"app:add", L"AÑADIR", kGlyphAdd, true});
+    if (apps.size() < kMaxLauncherApps) out.push_back({"app:add", T(L"AÑADIR"), kGlyphAdd, true});
     return out;
 }
 
@@ -849,10 +909,10 @@ std::vector<ActionDef> ActionsFor(Mode mode, const std::vector<fs::path>& files)
     if (mode == Mode::Launcher) return LauncherActions();
     if (files.empty()) return {};
     if (mode == Mode::Actions) {
-        return {{"act:copy", L"COPIAR", kGlyphCopy, true},       {"act:path", L"RUTA", kGlyphLink, true},
-                {"act:move", L"MOVER", kGlyphMove, true},        {"act:zip", L"ZIP", kGlyphZip, false},
-                {"act:terminal", L"TERMINAL", kGlyphTerminal, true}, {"act:float", L"FLOTAR", kGlyphPin, true},
-                {"act:share", L"COMPARTIR", kGlyphShare, true},  {"act:openwith", L"ABRIR CON", kGlyphOpenWith, true},
+        return {{"act:copy", T(L"COPIAR"), kGlyphCopy, true},       {"act:path", T(L"RUTA"), kGlyphLink, true},
+                {"act:move", T(L"MOVER"), kGlyphMove, true},        {"act:zip", L"ZIP", kGlyphZip, false},
+                {"act:terminal", L"TERMINAL", kGlyphTerminal, true}, {"act:float", T(L"FLOTAR"), kGlyphPin, true},
+                {"act:share", T(L"COMPARTIR"), kGlyphShare, true},  {"act:openwith", T(L"ABRIR CON"), kGlyphOpenWith, true},
                 {"tool:info", L"INFO", kGlyphInfo},               {"tool:hash", L"HASH", kGlyphFingerprint}};
     }
     Kind kind = KindOf(files[0]);
@@ -865,6 +925,15 @@ std::vector<ActionDef> ActionsFor(Mode mode, const std::vector<fs::path>& files)
                     ImgFmt fmt;
                     if (ParseImgFmt(Utf8ToWide(a.id.substr(3)), fmt) && !CanEncodeCached(fmt)) continue;
                     out.push_back(a);
+                }
+                for (const auto& p : LoadPresets()) {
+                    ImgFmt fmt;
+                    if (!p.enabled || !ParseImgFmt(p.format, fmt) || !CanEncodeCached(fmt)) continue;
+                    std::wstring label = ToUpper(p.format) + (p.format == L"png" ? L"" : L" " + std::to_wstring(p.quality)) +
+                                         (p.maxSide ? L" · " + std::to_wstring(p.maxSide) : L"");
+                    out.push_back({"preset:" + WideToUtf8(p.format) + ":" + std::to_string(p.quality) + ":" +
+                                       std::to_string(p.maxSide),
+                                   label, kGlyphSliders});
                 }
                 return out;
             }
@@ -881,54 +950,59 @@ std::vector<ActionDef> ActionsFor(Mode mode, const std::vector<fs::path>& files)
     std::vector<ActionDef> tools = [&]() -> std::vector<ActionDef> {
         switch (kind) {
             case Kind::Image:
-                return {{"tool:compress", L"COMPRIMIR", kGlyphCompress}, {"tool:metadata", L"LIMPIAR", kGlyphErase},
-                        {"tool:edit", L"EDITAR", kGlyphSliders, true},    {"tool:annotate", L"ANOTAR", kGlyphPen, true},
-                        {"tool:background", L"FONDO", kGlyphPicture},     {"tool:nobg", L"SIN FONDO", kGlyphWand, true},
-                        {"tool:crop", L"RECORTAR", kGlyphCrop, true},     {"tool:resize", L"ESCALAR", kGlyphResize, true},
-                        {"tool:redact", L"CENSURAR", kGlyphHide},         {"tool:rotate", L"ROTAR", kGlyphRotate},
-                        {"tool:ocr", L"TEXTO", kGlyphText}};
+                return {{"tool:compress", T(L"COMPRIMIR"), kGlyphCompress}, {"tool:metadata", T(L"LIMPIAR"), kGlyphErase},
+                        {"tool:edit", T(L"EDITAR"), kGlyphSliders, true},    {"tool:annotate", T(L"ANOTAR"), kGlyphPen, true},
+                        {"tool:background", T(L"FONDO"), kGlyphPicture},     {"tool:nobg", T(L"SIN FONDO"), kGlyphWand, true},
+                        {"tool:crop", T(L"RECORTAR"), kGlyphCrop, true},     {"tool:resize", T(L"ESCALAR"), kGlyphResize, true},
+                        {"tool:redact", T(L"CENSURAR"), kGlyphHide, true},   {"tool:rotate", T(L"ROTAR"), kGlyphRotate},
+                        {"tool:ocr", T(L"TEXTO"), kGlyphText}};
             case Kind::Pdf:
-                return {{"tool:compress", L"COMPRIMIR", kGlyphCompress}, {"tool:split", L"DIVIDIR", kGlyphCut},
-                        {"tool:merge", L"UNIR", kGlyphLink},              {"tool:rotate", L"ROTAR", kGlyphRotate},
-                        {"tool:redact", L"CENSURAR", kGlyphHide},         {"tool:ocr", L"TEXTO", kGlyphText},
-                        {"tool:metadata", L"LIMPIAR", kGlyphErase}};
+                return {{"tool:compress", T(L"COMPRIMIR"), kGlyphCompress}, {"tool:split", T(L"DIVIDIR"), kGlyphCut},
+                        {"tool:merge", T(L"UNIR"), kGlyphLink},              {"tool:rotate", T(L"ROTAR"), kGlyphRotate},
+                        {"tool:redact", T(L"CENSURAR"), kGlyphHide, true},   {"tool:ocr", T(L"TEXTO"), kGlyphText},
+                        {"tool:metadata", T(L"LIMPIAR"), kGlyphErase}};
             case Kind::Video:
-                return {{"tool:compress", L"COMPRIMIR", kGlyphCompress}, {"tool:mute", L"SILENCIAR", kGlyphMute},
+                return {{"tool:compress", T(L"COMPRIMIR"), kGlyphCompress}, {"tool:mute", T(L"SILENCIAR"), kGlyphMute},
                         {"tool:audio", L"AUDIO", kGlyphMusic},            {"tool:gif", L"GIF", kGlyphSlideshow},
-                        {"tool:rotate", L"ROTAR", kGlyphRotate},          {"tool:frame", L"FOTOGRAMA", kGlyphCamera},
-                        {"tool:metadata", L"LIMPIAR", kGlyphErase}};
+                        {"tool:rotate", T(L"ROTAR"), kGlyphRotate},          {"tool:frame", T(L"FOTOGRAMA"), kGlyphCamera},
+                        {"tool:metadata", T(L"LIMPIAR"), kGlyphErase}};
             case Kind::Audio:
-                return {{"tool:compress", L"COMPRIMIR", kGlyphCompress}, {"tool:normalize", L"NORMALIZAR", kGlyphVolume},
-                        {"tool:mono", L"MONO", kGlyphSpeaker},            {"tool:silence", L"SILENCIOS", kGlyphCut},
-                        {"tool:metadata", L"LIMPIAR", kGlyphErase}};
+                return {{"tool:compress", T(L"COMPRIMIR"), kGlyphCompress}, {"tool:normalize", T(L"NORMALIZAR"), kGlyphVolume},
+                        {"tool:mono", L"MONO", kGlyphSpeaker},            {"tool:silence", T(L"SILENCIOS"), kGlyphCut},
+                        {"tool:metadata", T(L"LIMPIAR"), kGlyphErase}};
             case Kind::Archive:
-                return {{"tool:extract", L"EXTRAER", kGlyphFolderOpen}, {"tool:hash", L"HASH", kGlyphFingerprint}};
+                return {{"tool:extract", T(L"EXTRAER"), kGlyphFolderOpen}, {"tool:hash", L"HASH", kGlyphFingerprint}};
             case Kind::Document:
-                return {{"tool:merge", L"UNIR", kGlyphLink},
-                        {"tool:count", L"CONTAR", kGlyphCount},
+                return {{"tool:merge", T(L"UNIR"), kGlyphLink},
+                        {"tool:count", T(L"CONTAR"), kGlyphCount},
                         {"tool:hash", L"HASH", kGlyphFingerprint},
-                        {"tool:metadata", L"LIMPIAR", kGlyphErase}};
+                        {"tool:metadata", T(L"LIMPIAR"), kGlyphErase}};
             case Kind::Folder:
-                return {{"tool:count", L"TAMAÑO", kGlyphCount}, {"tool:hash", L"HASH", kGlyphFingerprint}};
-            default: return {{"tool:hash", L"HASH", kGlyphFingerprint}, {"tool:metadata", L"LIMPIAR", kGlyphErase}};
+                return {{"tool:count", T(L"TAMAÑO"), kGlyphCount}, {"tool:hash", L"HASH", kGlyphFingerprint}};
+            default: return {{"tool:hash", L"HASH", kGlyphFingerprint}, {"tool:metadata", T(L"LIMPIAR"), kGlyphErase}};
         }
     }();
     // Any file or folder can be sent to another device.
-    tools.push_back({"tool:send", L"ENVIAR", kGlyphQr, true});
+    tools.push_back({"tool:send", T(L"ENVIAR"), kGlyphQr, true});
     return tools;
 }
 
 JobResult RunAction(const std::string& id, const std::vector<fs::path>& files, const Progress& progress) {
     try {
-        if (files.empty()) Fail(L"No hay archivos");
+        if (files.empty()) Fail(T(L"No hay archivos"));
         if (id.starts_with("to:")) return Convert(Utf8ToWide(id.substr(3)), files, progress);
+        if (id.starts_with("preset:")) return RunPreset(id.substr(7), files, progress);
         if (id.starts_with("tool:")) return Tool(id.substr(5), files, progress);
         if (id == "act:zip") {
             JobResult r;
             r.outputs = {ArchiveFromItems(files, L"zip")};
             return r;
         }
-        Fail(L"Acción desconocida");
+        Fail(T(L"Acción desconocida"));
+    } catch (const Cancelled&) {
+        JobResult r{false, {}, T(L"Cancelado")};
+        r.cancelled = true;
+        return r;
     } catch (const AppError& e) {
         return JobResult{false, {}, e.message};
     } catch (const winrt::hresult_error& e) {
@@ -942,22 +1016,22 @@ JobResult RunUiAction(const std::string& id, const std::vector<fs::path>& files,
     JobResult r;
     try {
         if (id == "act:copy") {
-            if (!CopyFilesToClipboard(owner, files)) Fail(L"No se pudo acceder al portapapeles");
-            r.message = files.size() == 1 ? L"Copiado" : std::to_wstring(files.size()) + L" archivos copiados";
+            if (!CopyFilesToClipboard(owner, files)) Fail(T(L"No se pudo acceder al portapapeles"));
+            r.message = files.size() == 1 ? T(L"Copiado") : std::to_wstring(files.size()) + T(L" archivos copiados");
         } else if (id == "act:path") {
             std::wstring text;
             for (const auto& f : files) text += (text.empty() ? L"" : L"\r\n") + f.wstring();
-            if (!CopyTextToClipboard(owner, text)) Fail(L"No se pudo acceder al portapapeles");
-            r.message = L"Ruta copiada";
+            if (!CopyTextToClipboard(owner, text)) Fail(T(L"No se pudo acceder al portapapeles"));
+            r.message = T(L"Ruta copiada");
         } else if (id == "act:move") {
             fs::path dest;
             if (!PickFolder(owner, dest)) {
                 r.hide = true;
                 return r;
             }
-            if (!MoveFilesTo(owner, files, dest)) Fail(L"No se pudo mover");
+            if (!MoveFilesTo(owner, files, dest)) Fail(T(L"No se pudo mover"));
             for (const auto& f : files) r.outputs.push_back(dest / f.filename());
-            r.message = L"Movido a " + dest.filename().wstring();
+            r.message = T(L"Movido a ") + dest.filename().wstring();
         } else if (id == "act:terminal") {
             std::error_code ec;
             OpenTerminalAt(fs::is_directory(files[0], ec) ? files[0] : files[0].parent_path());
@@ -966,8 +1040,8 @@ JobResult RunUiAction(const std::string& id, const std::vector<fs::path>& files,
             OpenFloatShelf(files, anchor);
             r.hide = true;
         } else if (id == "act:share") {
-            if (!ShareFiles(owner, files)) Fail(L"No se pudo abrir el panel Compartir");
-            r.message = L"Compartiendo…";
+            if (!ShareFiles(owner, files)) Fail(T(L"No se pudo abrir el panel Compartir"));
+            r.message = T(L"Compartiendo…");
         } else if (id == "act:openwith") {
             OpenWithDialog(owner, files[0]);
             r.hide = true;
@@ -986,6 +1060,9 @@ JobResult RunUiAction(const std::string& id, const std::vector<fs::path>& files,
         } else if (id == "tool:send") {
             OpenSendPanel(files, anchor);
             r.hide = true;
+        } else if (id == "tool:redact") {
+            for (const auto& f : files) OpenRedactWindow(f);
+            r.hide = true;
         } else if (id == "tool:nobg") {
             for (const auto& f : files) OpenEditor(f, EditorMode::Background);
             r.hide = true;
@@ -997,7 +1074,7 @@ JobResult RunUiAction(const std::string& id, const std::vector<fs::path>& files,
             for (const auto& f : files) OpenEditor(f, mode);
             r.hide = true;
         } else {
-            Fail(L"Acción desconocida");
+            Fail(T(L"Acción desconocida"));
         }
     } catch (const AppError& e) {
         return JobResult{false, {}, e.message};

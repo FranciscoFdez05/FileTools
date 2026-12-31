@@ -28,7 +28,7 @@ ID2D1Factory1* D2d() {
     thread_local ComPtr<ID2D1Factory1> factory;
     if (!factory)
         CheckHr(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()),
-                L"No se pudo iniciar Direct2D");
+                T(L"No se pudo iniciar Direct2D"));
     return factory.Get();
 }
 
@@ -36,7 +36,7 @@ IWICImagingFactory* Wic() {
     thread_local ComPtr<IWICImagingFactory> factory;
     if (!factory)
         CheckHr(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)),
-                L"No se pudo iniciar Windows Imaging Component");
+                T(L"No se pudo iniciar Windows Imaging Component"));
     return factory.Get();
 }
 
@@ -150,7 +150,7 @@ bool RasterizeWithLunasvg(const uint8_t* data, size_t size, Image& out) {
     Image img(w, h);
     // Drawn straight into the image buffer: ARGB32 premultiplied is BGRA premultiplied in memory.
     lunasvg::Bitmap bitmap(img.px.data(), (int)w, (int)h, (int)w * 4);
-    if (bitmap.isNull()) Fail(L"SVG demasiado grande");
+    if (bitmap.isNull()) Fail(T(L"SVG demasiado grande"));
     doc->render(bitmap, lunasvg::Matrix::scaled(w / intrinsic.width, h / intrinsic.height));
 
     // Image holds straight alpha.
@@ -167,7 +167,7 @@ bool RasterizeWithLunasvg(const uint8_t* data, size_t size, Image& out) {
 Image RasterizeWithDirect2D(const uint8_t* data, size_t size) {
     ComPtr<IStream> stream;
     stream.Attach(SHCreateMemStream(data, (UINT)size));
-    if (!stream) Fail(L"Sin memoria para leer el SVG");
+    if (!stream) Fail(T(L"Sin memoria para leer el SVG"));
 
     // Any WIC-backed render target is enough to parse; the real one is created once the size is known.
     ComPtr<IWICBitmap> probeBitmap;
@@ -177,12 +177,12 @@ Image RasterizeWithDirect2D(const uint8_t* data, size_t size) {
     ComPtr<ID2D1RenderTarget> probeTarget;
     CheckHr(D2d()->CreateWicBitmapRenderTarget(probeBitmap.Get(), props, &probeTarget), L"Direct2D");
     ComPtr<ID2D1DeviceContext5> probeDc;
-    if (FAILED(probeTarget.As(&probeDc))) Fail(L"Abrir SVG requiere Windows 10 1703 o posterior");
+    if (FAILED(probeTarget.As(&probeDc))) Fail(T(L"Abrir SVG requiere Windows 10 1703 o posterior"));
     ComPtr<ID2D1SvgDocument> doc;
-    CheckHr(probeDc->CreateSvgDocument(stream.Get(), D2D1::SizeF(1, 1), &doc), L"SVG no válido o no soportado");
+    CheckHr(probeDc->CreateSvgDocument(stream.Get(), D2D1::SizeF(1, 1), &doc), T(L"SVG no válido o no soportado"));
     ComPtr<ID2D1SvgElement> root;
     doc->GetRoot(&root);
-    if (!root) Fail(L"SVG vacío");
+    if (!root) Fail(T(L"SVG vacío"));
 
     D2D1_SIZE_F intrinsic = IntrinsicSize(root.Get());
     float scale = RenderScale(intrinsic);
@@ -192,7 +192,7 @@ Image RasterizeWithDirect2D(const uint8_t* data, size_t size) {
 
     ComPtr<IWICBitmap> bitmap;
     CheckHr(Wic()->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap),
-            L"SVG demasiado grande");
+            T(L"SVG demasiado grande"));
     ComPtr<ID2D1RenderTarget> target;
     CheckHr(D2d()->CreateWicBitmapRenderTarget(bitmap.Get(), props, &target), L"Direct2D");
     ComPtr<ID2D1DeviceContext5> dc;
@@ -202,7 +202,7 @@ Image RasterizeWithDirect2D(const uint8_t* data, size_t size) {
     dc->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale));
     dc->DrawSvgDocument(doc.Get());
     DrawSvgText(dc.Get(), data, size, ViewBoxTransform(root.Get(), intrinsic) * D2D1::Matrix3x2F::Scale(scale, scale));
-    CheckHr(dc->EndDraw(), L"No se pudo dibujar el SVG");
+    CheckHr(dc->EndDraw(), T(L"No se pudo dibujar el SVG"));
 
     // Image holds straight alpha; the converter un-premultiplies.
     ComPtr<IWICFormatConverter> conv;
@@ -211,7 +211,7 @@ Image RasterizeWithDirect2D(const uint8_t* data, size_t size) {
                              WICBitmapPaletteTypeCustom),
             L"WIC");
     Image img(w, h);
-    CheckHr(conv->CopyPixels(nullptr, w * 4, (UINT)img.px.size(), img.px.data()), L"No se pudo leer el SVG");
+    CheckHr(conv->CopyPixels(nullptr, w * 4, (UINT)img.px.size(), img.px.data()), T(L"No se pudo leer el SVG"));
     return img;
 }
 

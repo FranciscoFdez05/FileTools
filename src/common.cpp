@@ -56,7 +56,12 @@ std::wstring BaseNameOf(const fs::path& p) {
     return p.stem().wstring();
 }
 
-std::wstring Quote(const fs::path& p) { return L"\"" + p.wstring() + L"\""; }
+std::wstring Quote(const fs::path& p) {
+    std::wstring s = p.wstring();
+    // A trailing backslash ("D:\") would escape the closing quote.
+    if (!s.empty() && s.back() == L'\\') s += L'\\';
+    return L"\"" + s + L"\"";
+}
 
 std::wstring FormatSize(uint64_t bytes) {
     wchar_t buf[64];
@@ -65,7 +70,7 @@ std::wstring FormatSize(uint64_t bytes) {
     else if (bytes < 1024ull * 1024 * 1024) swprintf_s(buf, L"%.1f MB", bytes / (1024.0 * 1024));
     else swprintf_s(buf, L"%.2f GB", bytes / (1024.0 * 1024 * 1024));
     std::wstring s = buf;
-    std::replace(s.begin(), s.end(), L'.', L',');
+    if (!EnglishUi()) std::replace(s.begin(), s.end(), L'.', L',');
     return s;
 }
 
@@ -86,7 +91,7 @@ uint64_t SizeOnDisk(const fs::path& p) {
 
 std::vector<uint8_t> ReadFileBytes(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
-    if (!f) Fail(L"No se pudo leer " + p.filename().wstring());
+    if (!f) Fail(T(L"No se pudo leer ") + p.filename().wstring());
     f.seekg(0, std::ios::end);
     std::vector<uint8_t> data((size_t)f.tellg());
     f.seekg(0);
@@ -96,9 +101,9 @@ std::vector<uint8_t> ReadFileBytes(const fs::path& p) {
 
 void WriteFileBytes(const fs::path& p, const void* data, size_t size) {
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
-    if (!f) Fail(L"No se pudo escribir " + p.filename().wstring());
+    if (!f) Fail(T(L"No se pudo escribir ") + p.filename().wstring());
     f.write(static_cast<const char*>(data), size);
-    if (!f) Fail(L"Error al escribir " + p.filename().wstring());
+    if (!f) Fail(T(L"Error al escribir ") + p.filename().wstring());
 }
 
 fs::path UniquePath(const fs::path& dir, const std::wstring& base, std::wstring_view ext) {
@@ -143,10 +148,75 @@ fs::path MakeTempDir() {
     return dir;
 }
 
-ProcessResult RunProcess(const fs::path& exe, const std::wstring& args, const fs::path& cwd, size_t maxOutput) {
+// --- jobs -------------------------------------------------------------------
+
+static thread_local JobContext* t_job = nullptr;
+
+JobScope::JobScope(JobContext* ctx) : previous_(t_job) { t_job = ctx; }
+JobScope::~JobScope() { t_job = previous_; }
+bool JobCancelled() { return t_job && t_job->cancel; }
+void CheckCancelled() {
+    if (JobCancelled()) throw Cancelled{};
+}
+void ReportFraction(double fraction) {
+    if (t_job && t_job->onFraction) t_job->onFraction(std::clamp(fraction, 0.0, 1.0));
+}
+
+// "name.tar.gz" -> {"name", "tar.gz"}
+static std::pair<std::wstring, std::wstring> SplitName(const fs::path& p) {
+    std::wstring name = p.filename().wstring(), base = BaseNameOf(p);
+    return {base, name.size() > base.size() ? name.substr(base.size() + 1) : L""};
+}
+
+PartialFile::PartialFile(const fs::path& target) : target_(target) {
+    // The extension stays last: ffmpeg and tar choose the format from it.
+    auto [base, ext] = SplitName(target);
+    temp_ = UniquePath(target.parent_path(), base + L".filetools-tmp", ext);
+}
+
+PartialFile::~PartialFile() {
+    std::error_code ec;
+    if (!done_) fs::remove(temp_, ec);
+}
+
+fs::path PartialFile::Commit() {
+    // MoveFileEx without MOVEFILE_REPLACE_EXISTING never overwrites a file created in the meantime.
+    fs::path final = target_;
+    for (int i = 0; !MoveFileExW(temp_.c_str(), final.c_str(), 0); ++i) {
+        DWORD error = GetLastError();
+        if ((error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS) || i == 20)
+            Fail(T(L"No se pudo escribir ") + target_.filename().wstring());
+        auto [base, ext] = SplitName(target_);
+        final = UniquePath(target_.parent_path(), base, ext);
+    }
+    done_ = true;
+    return final;
+}
+
+PartialFolder::PartialFolder(const fs::path& dir) : dir_(dir) { fs::create_directories(dir); }
+PartialFolder::~PartialFolder() {
+    std::error_code ec;
+    if (!keep_) fs::remove_all(dir_, ec);
+}
+
+// Children join a job object that Windows kills when our last handle to it goes away, however we exit.
+static HANDLE ChildJob() {
+    static HANDLE job = [] {
+        HANDLE j = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (j) SetInformationJobObject(j, JobObjectExtendedLimitInformation, &info, sizeof(info));
+        return j;
+    }();
+    return job;
+}
+
+ProcessResult RunProcess(const fs::path& exe, const std::wstring& args, const fs::path& cwd, size_t maxOutput,
+                         const std::function<bool(std::string_view)>& onLine) {
+    CheckCancelled();
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE rd = nullptr, wr = nullptr;
-    if (!CreatePipe(&rd, &wr, &sa, 0)) Fail(L"CreatePipe falló");
+    if (!CreatePipe(&rd, &wr, &sa, 0)) Fail(T(L"No se pudo ejecutar ") + exe.filename().wstring());
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
 
@@ -158,27 +228,59 @@ ProcessResult RunProcess(const fs::path& exe, const std::wstring& args, const fs
     si.hStdError = wr;
     std::wstring cmd = Quote(exe) + L" " + args;
     PROCESS_INFORMATION pi{};
-    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
-                             cwd.empty() ? nullptr : cwd.c_str(), &si, &pi);
+    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                             nullptr, cwd.empty() ? nullptr : cwd.c_str(), &si, &pi);
     CloseHandle(wr);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) {
         CloseHandle(rd);
-        Fail(L"No se pudo ejecutar " + exe.filename().wstring());
+        Fail(T(L"No se pudo ejecutar ") + exe.filename().wstring());
     }
+    if (HANDLE job = ChildJob()) AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
 
     ProcessResult result;
-    char buf[4096];
-    DWORD n = 0;
-    while (ReadFile(rd, buf, sizeof(buf), &n, nullptr) && n) {
-        result.output.append(buf, n);
+    std::string line;
+    auto append = [&](std::string_view text) {
+        result.output.append(text);
         if (result.output.size() > maxOutput) result.output.erase(0, result.output.size() - maxOutput / 2);
+    };
+    auto consume = [&](std::string_view text) {
+        if (!onLine) return append(text);
+        for (char c : text) {
+            line += c;
+            // ffmpeg ends its status lines with a bare CR.
+            if (c != '\n' && c != '\r') continue;
+            if (!onLine(std::string_view(line).substr(0, line.size() - 1))) append(line);
+            line.clear();
+        }
+    };
+    char buf[4096];
+    bool cancelled = false;
+    // Polling keeps the wait cancellable even while the child prints nothing.
+    for (;;) {
+        if (JobCancelled()) {
+            TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 5000);  // it must release its output file
+            cancelled = true;
+            break;
+        }
+        bool exited = WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0;  // checked before the last drain
+        DWORD available = 0, n = 0;
+        while (PeekNamedPipe(rd, nullptr, 0, nullptr, &available, nullptr) && available &&
+               ReadFile(rd, buf, sizeof(buf), &n, nullptr) && n) {
+            consume({buf, n});
+            if (JobCancelled()) break;
+        }
+        if (exited && !JobCancelled()) break;
+        WaitForSingleObject(pi.hProcess, 20);
     }
-    CloseHandle(rd);
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    append(line);
     GetExitCodeProcess(pi.hProcess, &result.exitCode);
+    CloseHandle(rd);
     CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
+    if (cancelled) throw Cancelled{};
     return result;
 }
 
@@ -196,8 +298,10 @@ fs::path FindProgram(const wchar_t* name) {
     wchar_t buf[MAX_PATH];
     if (GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH))
         candidates.push_back(fs::path(buf) / L"Microsoft" / L"WinGet" / L"Links" / name);
-    if (GetEnvironmentVariableW(L"ProgramFiles", buf, MAX_PATH))
-        candidates.push_back(fs::path(buf) / L"ffmpeg" / L"bin" / name);
+    // The second one is the 64-bit folder when this is the 32-bit build on 64-bit Windows.
+    for (const wchar_t* folder : {L"ProgramFiles", L"ProgramW6432"})
+        if (GetEnvironmentVariableW(folder, buf, MAX_PATH))
+            candidates.push_back(fs::path(buf) / L"ffmpeg" / L"bin" / name);
     candidates.push_back(fs::path(L"C:\\ffmpeg\\bin") / name);
     for (auto& c : candidates)
         if (fs::exists(c, ec)) return c;
@@ -219,22 +323,22 @@ std::wstring HotkeyName(DWORD hotkey) {
     std::wstring name;
     if (mods & MOD_CONTROL) name += L"Ctrl+";
     if (mods & MOD_ALT) name += L"Alt+";
-    if (mods & MOD_SHIFT) name += L"Mayús+";
+    if (mods & MOD_SHIFT) name += T(L"Mayús+");
     if (mods & MOD_WIN) name += L"Win+";
     if (!vk) return name.empty() ? name : name.substr(0, name.size() - 1);  // modifiers alone: "Ctrl+Mayús"
     if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return name + wchar_t(vk);
     if (vk >= VK_F1 && vk <= VK_F24) return name + L"F" + std::to_wstring(vk - VK_F1 + 1);
     switch (vk) {
-        case VK_SPACE: return name + L"Espacio";
-        case VK_RETURN: return name + L"Intro";
+        case VK_SPACE: return name + T(L"Espacio");
+        case VK_RETURN: return name + T(L"Intro");
         case VK_TAB: return name + L"Tab";
-        case VK_BACK: return name + L"Retroceso";
-        case VK_DELETE: return name + L"Supr";
-        case VK_INSERT: return name + L"Insert";
-        case VK_HOME: return name + L"Inicio";
-        case VK_END: return name + L"Fin";
-        case VK_PRIOR: return name + L"RePág";
-        case VK_NEXT: return name + L"AvPág";
+        case VK_BACK: return name + T(L"Retroceso");
+        case VK_DELETE: return name + T(L"Supr");
+        case VK_INSERT: return name + T(L"Insert");
+        case VK_HOME: return name + T(L"Inicio");
+        case VK_END: return name + T(L"Fin");
+        case VK_PRIOR: return name + T(L"RePág");
+        case VK_NEXT: return name + T(L"AvPág");
         case VK_LEFT: return name + L"←";
         case VK_RIGHT: return name + L"→";
         case VK_UP: return name + L"↑";
@@ -246,7 +350,7 @@ std::wstring HotkeyName(DWORD hotkey) {
         return name + std::wstring(1, wchar_t(towupper(wchar_t(ch))));
     wchar_t key[64] = {};
     if (GetKeyNameTextW(LONG(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16, key, 64) > 0) return name + key;
-    return name + L"Tecla " + std::to_wstring(vk);
+    return name + T(L"Tecla ") + std::to_wstring(vk);
 }
 
 static void ReadDword(const wchar_t* name, DWORD& v) {
@@ -261,6 +365,8 @@ void LoadSettings() {
     ReadDword(L"StartWithWindows", s.startWithWindows);
     ReadDword(L"Welcomed", s.welcomed);
     ReadDword(L"Notifications", s.notifications);
+    ReadDword(L"CheckUpdates", s.checkUpdates);
+    ReadDword(L"Language", s.language);
     ReadDword(L"WheelHotkey", s.wheelHotkey);
     ReadDword(L"SettingsHotkey", s.settingsHotkey);
     ReadDword(L"LauncherHotkey", s.launcherHotkey);
@@ -281,6 +387,8 @@ void SaveSettings() {
     put(L"StartWithWindows", s.startWithWindows);
     put(L"Welcomed", s.welcomed);
     put(L"Notifications", s.notifications);
+    put(L"CheckUpdates", s.checkUpdates);
+    put(L"Language", s.language);
     put(L"WheelHotkey", s.wheelHotkey);
     put(L"SettingsHotkey", s.settingsHotkey);
     put(L"LauncherHotkey", s.launcherHotkey);

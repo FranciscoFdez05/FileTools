@@ -21,6 +21,10 @@ void OnDragEnded();
 void OnGlobalMouseDown(POINT pt);
 void OnNavKey(UINT vk);
 
+// Jobs still running, whether or not the wheel is on screen.
+int RunningJobs();
+void CancelJobs();
+
 bool IsVisible();
 bool KeyboardActive();
 bool ContainsPoint(POINT pt);

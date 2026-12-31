@@ -1,6 +1,7 @@
 #include "wheel.h"
 
 #include "gfx.h"
+#include "history.h"
 #include "infopanel.h"
 #include "launcher.h"
 #include "shellutil.h"
@@ -29,7 +30,8 @@ constexpr wchar_t kClass[] = L"FileTools.Wheel";
 constexpr UINT WM_JOB_DONE = WM_APP + 20;
 constexpr UINT WM_JOB_PROGRESS = WM_APP + 21;
 constexpr UINT WM_RUN_UI = WM_APP + 22;
-constexpr UINT_PTR TIMER_ANIM = 1, TIMER_DRAG_END = 2, TIMER_AUTOHIDE = 3;
+constexpr UINT WM_JOB_FRACTION = WM_APP + 23;  // lParam: thousandths of the current file
+constexpr UINT_PTR TIMER_ANIM = 1, TIMER_DRAG_END = 2, TIMER_AUTOHIDE = 3, TIMER_PROBE = 4;
 constexpr double kPi = 3.14159265358979323846;
 
 // Geometry at 96 DPI.
@@ -42,11 +44,17 @@ constexpr float kCorner = 14;   // segment corner radius
 constexpr float kMargin = 18;   // shadow room
 constexpr float kTagRoom = 74;  // space for the name tag under the wheel
 
-enum class State { Hidden, Open, Working, Done, Failed };
+// While probing, an invisible window under the cursor finds out what is being dragged.
+constexpr int kProbeSize = 96;
+constexpr UINT kProbeMs = 30, kProbeMaxMs = 1500;
+
+enum class State { Hidden, Probing, Open, Working, Done, Failed };
 
 std::wstring SizeChange(uint64_t a, uint64_t b) { return FormatSize(a) + L" \u2192 " + FormatSize(b); }
 double Deg(double rad) { return rad * 180.0 / kPi; }
 float Ease(float t) { return 1 - (1 - t) * (1 - t) * (1 - t); }
+
+std::atomic<int> g_workers{0};  // job threads alive
 
 class Wheel final : public IDropTarget {
 public:
@@ -65,11 +73,18 @@ public:
     STDMETHODIMP DragEnter(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
         POINT p{pt.x, pt.y};
         auto files = FilesFromDataObject(data);
-        // Opened by a drag of text, links, etc.: there is nothing for the file wheels to work on.
-        if (files.empty() && files_.empty() && state_ == State::Open && !keyboard_) {
-            Hide();
-            *effect = DROPEFFECT_NONE;
-            return S_OK;
+        if (state_ == State::Probing) {
+            // Text, links, etc.: there is nothing for the file wheels to work on.
+            if (files.empty()) {
+                Hide();
+                *effect = DROPEFFECT_NONE;
+                return S_OK;
+            }
+            KillTimer(hwnd_, TIMER_PROBE);
+            files_ = files;
+            Place(p);
+            Rebuild();
+            Appear();
         }
         if (helper_) {
             helper_->DragEnter(hwnd_, data, &p, *effect);
@@ -146,6 +161,9 @@ public:
 
     void Destroy() {
         if (!hwnd_) return;
+        // Give running jobs a moment to delete their unfinished files.
+        CancelJobs();
+        for (int i = 0; i < 100 && g_workers > 0; ++i) Sleep(30);
         RevokeDragDrop(hwnd_);
         DestroyWindow(hwnd_);
         hwnd_ = nullptr;
@@ -155,6 +173,8 @@ public:
         glass_.reset();
         ring_.reset();
         surface_.reset();
+        filesThumb_.reset();  // GDI+ is shut down before the statics are destroyed
+        icons_.clear();
     }
 
     void ShowForDrag(POINT pt, Mode mode) {
@@ -162,13 +182,16 @@ public:
             SetMode(mode);
             return;
         }
-        Reset();
+        if (state_ == State::Probing) {
+            mode_ = mode;
+            return;
+        }
+        Hide();
         mode_ = mode;
-        state_ = State::Open;
-        keyboard_ = false;
-        Place(pt);
-        Rebuild();
-        Appear();
+        state_ = State::Probing;
+        shownAt_ = GetTickCount64();
+        Probe();
+        SetTimer(hwnd_, TIMER_PROBE, kProbeMs, nullptr);
     }
 
     void ShowForFiles(POINT pt, std::vector<fs::path> files) {
@@ -213,6 +236,7 @@ public:
         KillTimer(hwnd_, TIMER_ANIM);
         KillTimer(hwnd_, TIMER_DRAG_END);
         KillTimer(hwnd_, TIMER_AUTOHIDE);
+        KillTimer(hwnd_, TIMER_PROBE);
         animating_ = false;
         Reset();
         state_ = State::Hidden;
@@ -220,6 +244,7 @@ public:
     }
 
     void OnDragEnded() {
+        if (state_ == State::Probing) Hide();
         if (Visible() && state_ == State::Open && !keyboard_) SetTimer(hwnd_, TIMER_DRAG_END, 350, nullptr);
     }
 
@@ -254,6 +279,12 @@ public:
         Render();
     }
 
+    int RunningJobs() const { return int(jobs_.size()); }
+    void CancelJobs() {
+        for (auto& [id, job] : jobs_) job->cancel = true;
+        if (state_ == State::Working) busyLabel_ = T(L"CANCELANDO…");
+    }
+
     // Offscreen render used by --preview.
     void Preview(std::vector<fs::path> files, Mode mode, int hover, std::vector<fs::path> outputs, const fs::path& png) {
         Reset();
@@ -275,7 +306,7 @@ public:
         state_ = State::Hidden;
     }
 
-    bool Visible() const { return hwnd_ && state_ != State::Hidden && IsWindowVisible(hwnd_); }
+    bool Visible() const { return hwnd_ && state_ != State::Hidden && state_ != State::Probing && IsWindowVisible(hwnd_); }
     bool KeyboardActive() const { return Visible() && keyboard_; }
 
     bool ContainsPoint(POINT pt) const {
@@ -298,6 +329,7 @@ private:
         pressed_ = -1;
         dragOver_ = false;
         progressDone_ = progressTotal_ = 0;
+        fraction_ = -1;
         SetRectEmpty(&tagRect_);
     }
 
@@ -330,7 +362,7 @@ private:
         glass_.reset();
         ++ringVersion_;
         bool flush = false;
-        if (IsWindowVisible(hwnd_)) {
+        if (state_ != State::Probing && IsWindowVisible(hwnd_)) {  // the probe can't be seen anyway
             ShowWindow(hwnd_, SW_HIDE);
             flush = true;
         }
@@ -466,9 +498,25 @@ private:
         glass_ = std::make_unique<Bitmap>(W_, H_, W_ * 4, PixelFormat32bppPARGB, glassPx_.data());
     }
 
+    // Keeps the probe under the cursor. Alpha 1 can't be seen, but unlike 0 it still receives the drag.
+    void Probe() {
+        POINT pt;
+        GetCursorPos(&pt);
+        POINT at{pt.x - kProbeSize / 2, pt.y - kProbeSize / 2};
+        surface_->Begin(kProbeSize, kProbeSize).Clear(Color(1, 0, 0, 0));
+        surface_->Present(hwnd_, at, 255);
+        SetWindowPos(hwnd_, HWND_TOPMOST, at.x, at.y, kProbeSize, kProbeSize, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        // OLE only looks for the window under the cursor when the mouse moves; it may be still.
+        INPUT nudge{};
+        nudge.type = INPUT_MOUSE;
+        nudge.mi.dwFlags = MOUSEEVENTF_MOVE;
+        SendInput(1, &nudge, sizeof(nudge));
+    }
+
     void Appear() {
         shownAt_ = GetTickCount64();
         CaptureBackdrop();
+        state_ = State::Open;
         Render();
         SetWindowPos(hwnd_, HWND_TOPMOST, origin_.x, origin_.y, W_, H_, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         StartAnim();
@@ -524,6 +572,7 @@ private:
         state_ = State::Working;
         busyLabel_ = action.label;
         progressDone_ = progressTotal_ = 0;
+        fraction_ = -1;
         thumb_.reset();
         outputs_.clear();
         hover_ = -1;
@@ -536,15 +585,39 @@ private:
         }
         uint64_t job = ++jobId_;
         HWND hwnd = hwnd_;
-        std::thread([hwnd, job, id = action.id, files = files_] {
+        auto context = std::make_shared<JobContext>();
+        context->onFraction = [hwnd, job, last = -1](double f) mutable {
+            int now = int(f * 1000);
+            if (now != last) PostMessageW(hwnd, WM_JOB_FRACTION, (WPARAM)job, last = now);
+        };
+        jobs_[job] = context;
+        ++g_workers;
+        std::thread([hwnd, job, context, id = action.id, files = files_] {
             winrt::init_apartment(winrt::apartment_type::multi_threaded);
+            JobScope scope(context.get());
             JobResult r = RunAction(id, files, [hwnd, job](int done, int total) {
                 PostMessageW(hwnd, WM_JOB_PROGRESS, (WPARAM)job, MAKELPARAM(done, total));
             });
             auto* heap = new JobResult(std::move(r));
             if (!PostMessageW(hwnd, WM_JOB_DONE, (WPARAM)job, (LPARAM)heap)) delete heap;
             winrt::uninit_apartment();
+            --g_workers;
         }).detach();
+    }
+
+    // Stops the job on screen; its thread answers with WM_JOB_DONE as soon as it notices.
+    void CancelCurrent() {
+        auto it = jobs_.find(jobId_);
+        if (it == jobs_.end() || state_ != State::Working) return;
+        it->second->cancel = true;
+        busyLabel_ = T(L"CANCELANDO…");
+        progressTotal_ = 0;
+        fraction_ = -1;
+        Render();
+    }
+    bool Cancelling() const {
+        auto it = jobs_.find(jobId_);
+        return it != jobs_.end() && it->second->cancel;
     }
 
     // The file dialog takes the focus and any click on it would close the wheel anyway, so the
@@ -565,8 +638,8 @@ private:
         POINT at = Center();
         enum { ID_REMOVE = 1, ID_REVEAL };
         HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, ID_REMOVE, L"Quitar de la Lanzadera");
-        AppendMenuW(menu, MF_STRING, ID_REVEAL, L"Abrir ubicación");
+        AppendMenuW(menu, MF_STRING, ID_REMOVE, T(L"Quitar de la Lanzadera"));
+        AppendMenuW(menu, MF_STRING, ID_REVEAL, T(L"Abrir ubicación"));
         POINT pt;
         GetCursorPos(&pt);
         SetForegroundWindow(hwnd_);
@@ -617,6 +690,12 @@ private:
 
     void OnJobDone(uint64_t job, JobResult* raw) {
         std::unique_ptr<JobResult> r(raw);
+        jobs_.erase(job);
+        if (r->ok) AddRecent(r->outputs);
+        if (r->cancelled) {
+            if (job == jobId_ && state_ == State::Working) Hide();
+            return;
+        }
         if (job != jobId_ || state_ != State::Working || !Visible()) {
             if (notifier_) notifier_(*r);
             return;
@@ -778,15 +857,17 @@ private:
 
     std::wstring CenterText() const {
         if (state_ == State::Working) {
+            if (hover_ == -2 && jobs_.count(jobId_) && !Cancelling()) return T(L"✕ Cancelar");
+            if (progressTotal_ <= 1 && fraction_ >= 0) return std::to_wstring(fraction_ / 10) + L" %";
             if (progressTotal_ > 1) return std::to_wstring(progressDone_ + 1) + L" / " + std::to_wstring(progressTotal_);
             return busyLabel_;
         }
         if (state_ == State::Failed) return L"Error";
-        if (state_ == State::Done) return outputs_.empty() ? L"✓ Hecho" : L"✓ Listo";
+        if (state_ == State::Done) return outputs_.empty() ? T(L"✓ Hecho") : T(L"✓ Listo");
         if (hover_ >= 0 && hover_ < (int)items_.size()) return items_[hover_].label;
-        if (mode_ == Mode::Launcher) return L"Elige";
-        if (files_.empty()) return L"Suelta aquí";
-        if (items_.empty()) return mode_ == Mode::Convert ? L"Sin conversiones" : L"Sin herramientas";
+        if (mode_ == Mode::Launcher) return T(L"Elige");
+        if (files_.empty()) return T(L"Suelta aquí");
+        if (items_.empty()) return mode_ == Mode::Convert ? T(L"Sin conversiones") : T(L"Sin herramientas");
         return filesLabel_;
     }
 
@@ -805,9 +886,9 @@ private:
                 if (!ec) total += sz;
             }
         }
-        if (files_.size() == 1) filesLabel_ = folders ? L"Carpeta" : FormatSize(total);
-        else filesLabel_ = std::to_wstring(files_.size()) + L" · " + (folders ? L"elementos" : FormatSize(total));
-        filesName_ = files_.size() == 1 ? files_[0].filename().wstring() : std::to_wstring(files_.size()) + L" archivos";
+        if (files_.size() == 1) filesLabel_ = folders ? T(L"Carpeta") : FormatSize(total);
+        else filesLabel_ = std::to_wstring(files_.size()) + L" · " + (folders ? T(L"elementos") : FormatSize(total));
+        filesName_ = files_.size() == 1 ? files_[0].filename().wstring() : std::to_wstring(files_.size()) + T(L" archivos");
         filesThumb_ = files_.empty() ? nullptr : ShellThumbnail(files_[0], int(96 * s_));
     }
 
@@ -896,7 +977,7 @@ private:
             Font size(gfx::TextFamily(), 9.5f * s_, FontStyleRegular, UnitPixel);
             float nameW = 2 * hole - 34 * s_;
             caption(filesName_, RectF(cx_ - nameW / 2, cy_ + 15 * s_, nameW, 15 * s_), name);
-            caption(keyboard_ ? L"Tab · ← → · Intro" : filesLabel_, RectF(cx_ - hole, cy_ + 31 * s_, 2 * hole, 13 * s_), size);
+            caption(keyboard_ ? T(L"Tab · ← → · Intro") : filesLabel_, RectF(cx_ - hole, cy_ + 31 * s_, 2 * hole, 13 * s_), size);
             return;
         }
 
@@ -923,7 +1004,7 @@ private:
         if (state_ == State::Open) {
             caption(ModeName(mode_), RectF(cx_ - hole, cy_ - ph / 2 - 20 * s_, 2 * hole, 14 * s_), cap);
             if (keyboard_)
-                caption(mode_ == Mode::Launcher ? L"← → · Intro" : L"Tab · ← → · Intro",
+                caption(mode_ == Mode::Launcher ? T(L"← → · Intro") : T(L"Tab · ← → · Intro"),
                         RectF(cx_ - hole, cy_ + ph / 2 + 6 * s_, 2 * hole, 14 * s_), cap);
         }
         if (state_ == State::Working) {
@@ -933,9 +1014,11 @@ private:
             spin.SetStartCap(LineCapRound);
             spin.SetEndCap(LineCapRound);
             g.DrawArc(&spin, cx_ - r, cy_ - r, 2 * r, 2 * r, start, 95);
-            if (progressTotal_ > 1) {
+            if (jobs_.count(jobId_) && !Cancelling() && hover_ != -2)
+                caption(T(L"Clic: cancelar"), RectF(cx_ - hole, cy_ + ph / 2 + 5 * s_, 2 * hole, 14 * s_), cap);
+            if (progressTotal_ > 1 || fraction_ >= 0) {
                 Pen track(Color(255, 255, 255, 255), 3.5f * s_);
-                float frac = float(progressDone_) / progressTotal_;
+                float frac = (progressDone_ + std::max(0, fraction_) / 1000.0f) / std::max(1, progressTotal_);
                 Pen prog(Color(230, 255, 255, 255), 2.0f * s_);
                 g.DrawArc(&prog, cx_ - r + 5 * s_, cy_ - r + 5 * s_, 2 * r - 10 * s_, 2 * r - 10 * s_, -90,
                           std::max(1.0f, 360 * frac));
@@ -949,12 +1032,12 @@ private:
         Color bg(240, 0, 103, 214);
         if (state_ == State::Done && !outputs_.empty()) {
             title = outputs_.size() == 1 ? outputs_[0].filename().wstring()
-                                         : std::to_wstring(outputs_.size()) + L" archivos";
+                                         : std::to_wstring(outputs_.size()) + T(L" archivos");
             detail = message_;
         } else if (state_ == State::Done && !message_.empty()) {
             title = message_;
         } else if (state_ == State::Failed) {
-            title = message_.empty() ? L"No se pudo completar" : message_;
+            title = message_.empty() ? T(L"No se pudo completar") : message_;
             bg = Color(240, 196, 43, 28);
         } else {
             return;
@@ -993,7 +1076,7 @@ private:
     }
 
     void Render() {
-        if (!hwnd_ || state_ == State::Hidden) return;
+        if (!hwnd_ || state_ == State::Hidden || state_ == State::Probing) return;
         // The glass disc and the segments only change with hover/items/state, so they are
         // rendered once into a cached layer; each frame just blits it and draws the centre.
         int hotSeg = hover_ >= 0 ? hover_ : -1;
@@ -1061,6 +1144,8 @@ private:
     uint64_t jobId_ = 0;
     std::wstring busyLabel_;
     int progressDone_ = 0, progressTotal_ = 0;
+    int fraction_ = -1;  // thousandths of the current file, -1 = unknown
+    std::map<uint64_t, std::shared_ptr<JobContext>> jobs_;  // running, by id
     std::vector<fs::path> outputs_;
     std::wstring message_;
     std::unique_ptr<Gdiplus::Bitmap> thumb_;
@@ -1099,6 +1184,10 @@ LRESULT Wheel::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                     SetTimer(hwnd_, TIMER_ANIM, 33, nullptr);
                 }
                 Render();
+            } else if (wp == TIMER_PROBE) {
+                if (state_ != State::Probing) KillTimer(hwnd_, TIMER_PROBE);
+                else if (GetTickCount64() - shownAt_ > kProbeMaxMs) Hide();
+                else Probe();
             } else if (wp == TIMER_DRAG_END) {
                 KillTimer(hwnd_, TIMER_DRAG_END);
                 if (state_ == State::Open && !keyboard_ && !dragOver_) Hide();
@@ -1111,7 +1200,11 @@ LRESULT Wheel::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if ((uint64_t)wp == jobId_ && state_ == State::Working) {
                 progressDone_ = LOWORD(lp);
                 progressTotal_ = HIWORD(lp);
+                fraction_ = -1;
             }
+            return 0;
+        case WM_JOB_FRACTION:
+            if ((uint64_t)wp == jobId_ && state_ == State::Working && !Cancelling()) fraction_ = int(lp);
             return 0;
         case WM_JOB_DONE: OnJobDone((uint64_t)wp, reinterpret_cast<JobResult*>(lp)); return 0;
         case WM_RUN_UI:
@@ -1158,6 +1251,10 @@ LRESULT Wheel::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 return 0;
             }
+            if (h == -2 && state_ == State::Working) {
+                CancelCurrent();
+                return 0;
+            }
             if (h >= 0 && state_ != State::Working) pressed_ = h;
             return 0;
         }
@@ -1194,6 +1291,8 @@ void Hide() { g_wheel.Hide(); }
 void OnDragEnded() { g_wheel.OnDragEnded(); }
 void OnGlobalMouseDown(POINT pt) { g_wheel.OnGlobalMouseDown(pt); }
 void OnNavKey(UINT vk) { g_wheel.OnNavKey(vk); }
+int RunningJobs() { return g_wheel.RunningJobs(); }
+void CancelJobs() { g_wheel.CancelJobs(); }
 bool IsVisible() { return g_wheel.Visible(); }
 bool KeyboardActive() { return g_wheel.KeyboardActive(); }
 bool ContainsPoint(POINT pt) { return g_wheel.ContainsPoint(pt); }

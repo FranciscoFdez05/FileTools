@@ -26,7 +26,7 @@ IWICImagingFactory* Wic() {
     thread_local ComPtr<IWICImagingFactory> factory;
     if (!factory) {
         CheckHr(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)),
-                L"No se pudo iniciar Windows Imaging Component");
+                T(L"No se pudo iniciar Windows Imaging Component"));
     }
     return factory.Get();
 }
@@ -62,7 +62,7 @@ UINT16 ReadOrientation(IWICBitmapFrameDecode* frame) {
 
 Image DecodeWith(IWICBitmapDecoder* decoder) {
     ComPtr<IWICBitmapFrameDecode> frame;
-    CheckHr(decoder->GetFrame(0, &frame), L"Imagen sin fotogramas");
+    CheckHr(decoder->GetFrame(0, &frame), T(L"Imagen sin fotogramas"));
     ComPtr<IWICBitmapSource> source = frame;
     UINT16 orientation = ReadOrientation(frame.Get());
     if (orientation != 1) {
@@ -75,11 +75,11 @@ Image DecodeWith(IWICBitmapDecoder* decoder) {
     CheckHr(Wic()->CreateFormatConverter(&conv), L"WIC");
     CheckHr(conv->Initialize(source.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0,
                              WICBitmapPaletteTypeMedianCut),
-            L"Formato de píxel no soportado");
+            T(L"Formato de píxel no soportado"));
     Image img;
     CheckHr(conv->GetSize(&img.w, &img.h), L"WIC");
     img.px.resize(size_t(img.w) * img.h * 4);
-    CheckHr(conv->CopyPixels(nullptr, img.w * 4, (UINT)img.px.size(), img.px.data()), L"No se pudo decodificar");
+    CheckHr(conv->CopyPixels(nullptr, img.w * 4, (UINT)img.px.size(), img.px.data()), T(L"No se pudo decodificar"));
     return img;
 }
 
@@ -132,11 +132,11 @@ Image DecodeFallback(const uint8_t* d, size_t n, HRESULT wicError) {
     if (IsAvif(d, n) && DecodeAvif(d, n, img)) return img;
 #endif
     if (IsHeif(d, n))
-        Fail(L"No se puede abrir HEIC: instala \"Extensiones de imagen HEIF\" y \"Extensiones de vídeo HEVC\" desde "
-             L"Microsoft Store");
-    if (IsAvif(d, n)) Fail(L"No se puede abrir AVIF: instala \"Extensión de vídeo AV1\" desde Microsoft Store");
-    CheckHr(wicError, L"Formato de imagen no reconocido");
-    Fail(L"Formato de imagen no reconocido");
+        Fail(T(L"No se puede abrir HEIC: instala \"Extensiones de imagen HEIF\" y \"Extensiones de vídeo HEVC\" desde "
+             L"Microsoft Store"));
+    if (IsAvif(d, n)) Fail(T(L"No se puede abrir AVIF: instala \"Extensión de vídeo AV1\" desde Microsoft Store"));
+    CheckHr(wicError, T(L"Formato de imagen no reconocido"));
+    Fail(T(L"Formato de imagen no reconocido"));
 }
 
 GUID ContainerFor(ImgFmt f) {
@@ -161,7 +161,7 @@ bool HasPartialAlpha(const Image& img) {
 
 std::vector<uint8_t> EncodeWic(const Image& src, ImgFmt fmt, const EncodeOpts& opts) {
     if (fmt == ImgFmt::Webp || fmt == ImgFmt::Avif)
-        Fail(L"Esta compilación no incluye el codificador " + ToUpper(ImgFmtExt(fmt)));
+        Fail(T(L"Esta compilación no incluye el codificador ") + ToUpper(ImgFmtExt(fmt)));
     IWICImagingFactory* wic = Wic();
     bool alpha = src.HasAlpha();
     const Image* img = &src;
@@ -174,19 +174,19 @@ std::vector<uint8_t> EncodeWic(const Image& src, ImgFmt fmt, const EncodeOpts& o
     bool quantize = fmt == ImgFmt::Gif || (opts.quantize && fmt == ImgFmt::Png && !HasPartialAlpha(*img));
 
     ComPtr<IStream> stream;
-    CheckHr(CreateStreamOnHGlobal(nullptr, TRUE, &stream), L"Memoria insuficiente");
+    CheckHr(CreateStreamOnHGlobal(nullptr, TRUE, &stream), T(L"Memoria insuficiente"));
     ComPtr<IWICBitmapEncoder> enc;
     HRESULT hr = wic->CreateEncoder(ContainerFor(fmt), nullptr, &enc);
     if (FAILED(hr)) {
         if (fmt == ImgFmt::Heic)
-            Fail(L"Codificador HEIC no disponible: instala \"Extensiones de imagen HEIF\" y \"Extensiones de vídeo "
-                 L"HEVC\" desde Microsoft Store");
-        Fail(L"Codificador " + std::wstring(ImgFmtExt(fmt)) + L" no disponible en este equipo");
+            Fail(T(L"Codificador HEIC no disponible: instala \"Extensiones de imagen HEIF\" y \"Extensiones de vídeo "
+                 L"HEVC\" desde Microsoft Store"));
+        Fail(T(L"Codificador ") + std::wstring(ImgFmtExt(fmt)) + T(L" no disponible en este equipo"));
     }
-    CheckHr(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache), L"Codificador");
+    CheckHr(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache), T(L"Codificador"));
     ComPtr<IWICBitmapFrameEncode> frame;
     ComPtr<IPropertyBag2> props;
-    CheckHr(enc->CreateNewFrame(&frame, &props), L"Codificador");
+    CheckHr(enc->CreateNewFrame(&frame, &props), T(L"Codificador"));
     if (props) {
         if (fmt == ImgFmt::Jpg || fmt == ImgFmt::Heic) {
             PROPBAG2 opt{};
@@ -216,45 +216,45 @@ std::vector<uint8_t> EncodeWic(const Image& src, ImgFmt fmt, const EncodeOpts& o
             props->Write(1, &opt, &v);
         }
     }
-    CheckHr(frame->Initialize(props.Get()), L"Codificador");
-    CheckHr(frame->SetSize(img->w, img->h), L"Codificador");
+    CheckHr(frame->Initialize(props.Get()), T(L"Codificador"));
+    CheckHr(frame->SetSize(img->w, img->h), T(L"Codificador"));
 
     ComPtr<IWICBitmap> bmp;
     CheckHr(wic->CreateBitmapFromMemory(img->w, img->h, GUID_WICPixelFormat32bppBGRA, img->w * 4,
                                         (UINT)img->px.size(), const_cast<BYTE*>(img->px.data()), &bmp),
-            L"Memoria insuficiente");
+            T(L"Memoria insuficiente"));
     ComPtr<IWICBitmapSource> source = bmp;
     WICPixelFormatGUID pf;
     if (quantize) {
         ComPtr<IWICPalette> palette;
-        CheckHr(wic->CreatePalette(&palette), L"Paleta");
-        CheckHr(palette->InitializeFromBitmap(bmp.Get(), 256, alpha), L"Paleta");
+        CheckHr(wic->CreatePalette(&palette), T(L"Paleta"));
+        CheckHr(palette->InitializeFromBitmap(bmp.Get(), 256, alpha), T(L"Paleta"));
         ComPtr<IWICFormatConverter> conv;
         CheckHr(wic->CreateFormatConverter(&conv), L"WIC");
         CheckHr(conv->Initialize(bmp.Get(), GUID_WICPixelFormat8bppIndexed, WICBitmapDitherTypeErrorDiffusion,
                                  palette.Get(), alpha ? 50.0 : 0.0, WICBitmapPaletteTypeCustom),
-                L"Paleta");
+                T(L"Paleta"));
         source = conv;
         pf = GUID_WICPixelFormat8bppIndexed;
-        CheckHr(frame->SetPixelFormat(&pf), L"Codificador");
+        CheckHr(frame->SetPixelFormat(&pf), T(L"Codificador"));
         frame->SetPalette(palette.Get());
     } else {
         pf = alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR;
-        CheckHr(frame->SetPixelFormat(&pf), L"Codificador");
+        CheckHr(frame->SetPixelFormat(&pf), T(L"Codificador"));
         if (pf != GUID_WICPixelFormat32bppBGRA) {
             ComPtr<IWICFormatConverter> conv;
             CheckHr(wic->CreateFormatConverter(&conv), L"WIC");
             CheckHr(conv->Initialize(bmp.Get(), pf, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeMedianCut),
-                    L"Conversión de formato de píxel");
+                    T(L"Conversión de formato de píxel"));
             source = conv;
         }
     }
-    CheckHr(frame->WriteSource(source.Get(), nullptr), L"No se pudo codificar la imagen");
-    CheckHr(frame->Commit(), L"Codificador");
-    CheckHr(enc->Commit(), L"Codificador");
+    CheckHr(frame->WriteSource(source.Get(), nullptr), T(L"No se pudo codificar la imagen"));
+    CheckHr(frame->Commit(), T(L"Codificador"));
+    CheckHr(enc->Commit(), T(L"Codificador"));
 
     HGLOBAL hg = nullptr;
-    CheckHr(GetHGlobalFromStream(stream.Get(), &hg), L"Memoria");
+    CheckHr(GetHGlobalFromStream(stream.Get(), &hg), T(L"Memoria"));
     STATSTG st{};
     stream->Stat(&st, STATFLAG_NONAME);
     std::vector<uint8_t> out((size_t)st.cbSize.QuadPart);
@@ -294,7 +294,7 @@ std::vector<uint8_t> EncodeAvif(const Image& img, int quality) {
     if (encoder) avifEncoderDestroy(encoder);
     avifRWDataFree(&output);
     avifImageDestroy(image);
-    if (out.empty()) Fail(L"No se pudo codificar AVIF");
+    if (out.empty()) Fail(T(L"No se pudo codificar AVIF"));
     return out;
 }
 #endif
@@ -376,14 +376,14 @@ Image LoadImageFile(const fs::path& path) {
 }
 
 std::vector<uint8_t> EncodeImage(const Image& img, ImgFmt fmt, const EncodeOpts& opts) {
-    if (img.w == 0 || img.h == 0) Fail(L"Imagen vacía");
+    if (img.w == 0 || img.h == 0) Fail(T(L"Imagen vacía"));
 #ifdef FT_HAVE_WEBP
     if (fmt == ImgFmt::Webp) {
         uint8_t* out = nullptr;
         size_t n = opts.quality >= 100  // 100 = lossless
                        ? WebPEncodeLosslessBGRA(img.px.data(), img.w, img.h, img.w * 4, &out)
                        : WebPEncodeBGRA(img.px.data(), img.w, img.h, img.w * 4, (float)opts.quality, &out);
-        if (!n) Fail(L"No se pudo codificar WebP");
+        if (!n) Fail(T(L"No se pudo codificar WebP"));
         std::vector<uint8_t> v(out, out + n);
         WebPFree(out);
         return v;
@@ -424,12 +424,12 @@ Image Resize(const Image& img, uint32_t w, uint32_t h) {
     ComPtr<IWICBitmap> bmp;
     CheckHr(Wic()->CreateBitmapFromMemory(img.w, img.h, GUID_WICPixelFormat32bppPBGRA, img.w * 4, (UINT)pm.size(),
                                           pm.data(), &bmp),
-            L"Memoria insuficiente");
+            T(L"Memoria insuficiente"));
     ComPtr<IWICBitmapScaler> scaler;
     CheckHr(Wic()->CreateBitmapScaler(&scaler), L"WIC");
-    CheckHr(scaler->Initialize(bmp.Get(), w, h, WICBitmapInterpolationModeHighQualityCubic), L"Escalado");
+    CheckHr(scaler->Initialize(bmp.Get(), w, h, WICBitmapInterpolationModeHighQualityCubic), T(L"Escalado"));
     Image out(w, h);
-    CheckHr(scaler->CopyPixels(nullptr, w * 4, (UINT)out.px.size(), out.px.data()), L"Escalado");
+    CheckHr(scaler->CopyPixels(nullptr, w * 4, (UINT)out.px.size(), out.px.data()), T(L"Escalado"));
     for (size_t i = 0; i < out.px.size(); i += 4) {
         uint32_t a = out.px[i + 3];
         if (a == 0 || a == 255) continue;

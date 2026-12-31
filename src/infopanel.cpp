@@ -265,11 +265,11 @@ private:
 
     std::vector<Button> MakeButtons() const {
         std::vector<Button> out;
-        out.push_back({BTN_CLOSE, L"Cerrar", {}, false});
-        out.push_back({BTN_COPYALL, L"Copiar todo", {}, false});
-        out.push_back({BTN_COPY, L"Copiar", {}, false});
+        out.push_back({BTN_CLOSE, T(L"Cerrar"), {}, false});
+        out.push_back({BTN_COPYALL, T(L"Copiar todo"), {}, false});
+        out.push_back({BTN_COPY, T(L"Copiar"), {}, false});
         if (sheet_->canStrip)
-            out.push_back({BTN_STRIP, stripOutputs_.empty() ? L"Quitar metadatos" : L"Mostrar en carpeta", {}, true});
+            out.push_back({BTN_STRIP, stripOutputs_.empty() ? T(L"Quitar metadatos") : T(L"Mostrar en carpeta"), {}, true});
         return out;
     }
 
@@ -282,7 +282,7 @@ private:
     }
 
     std::wstring ExifLabel() const {
-        return ExifToolPath().empty() ? L"Conectar ExifTool…" : L"✓ ExifTool · cambiar ruta…";
+        return ExifToolPath().empty() ? T(L"Conectar ExifTool…") : T(L"✓ ExifTool · cambiar ruta…");
     }
 
     // --- content -----------------------------------------------------------------
@@ -332,8 +332,8 @@ private:
         ClampScroll();
         if (!hwnd_) return;
         if (q.empty()) SetStatus(sheet_->note, Tone::Normal);
-        else if (shown) SetStatus(std::to_wstring(shown) + (shown == 1 ? L" coincidencia" : L" coincidencias"), Tone::Normal);
-        else SetStatus(L"Sin coincidencias", Tone::Bad);
+        else if (shown) SetStatus(std::to_wstring(shown) + (shown == 1 ? T(L" coincidencia") : T(L" coincidencias")), Tone::Normal);
+        else SetStatus(T(L"Sin coincidencias"), Tone::Bad);
     }
 
     // --- layout ------------------------------------------------------------------
@@ -450,7 +450,7 @@ private:
     void Draw(Graphics& g) {
         float m = M();
         const auto& files = sheet_->files;
-        std::wstring heading = files.size() == 1 ? files[0].filename().wstring() : std::to_wstring(files.size()) + L" archivos";
+        std::wstring heading = files.size() == 1 ? files[0].filename().wstring() : std::to_wstring(files.size()) + T(L" archivos");
         float tx = icon_ ? m + std::round(44 * s_) + 12 * s_ : m;
         Text(heading, FontKind::Title, kInk, RectF(tx, m - 2 * s_, headerW_ - (tx - m), 28 * s_));
         Text(sheet_->summary, FontKind::Small, kMuted, RectF(tx, m + 26 * s_, headerW_ - (tx - m), 20 * s_));
@@ -481,7 +481,7 @@ private:
         clip_ = inner;
         float originX = inner.X - filterScroll_;
         if (filter_.empty()) {
-            std::wstring cue = IsHash() ? L"Pega aquí un hash para comprobarlo" : L"Buscar en los metadatos…";
+            std::wstring cue = IsHash() ? T(L"Pega aquí un hash para comprobarlo") : T(L"Buscar en los metadatos…");
             Text(cue, FontKind::Body, Color(170, 92, 96, 108), inner);
         } else {
             if (filterAll_ && focused) {
@@ -509,7 +509,7 @@ private:
         clip_ = RectF(card_.X + 1, card_.Y + 1, card_.Width - 2, card_.Height - 2);
         float scroll = std::round(scroll_);
         if (lines_.empty()) {
-            Text(L"Sin coincidencias", FontKind::Body, kMuted, view_, DWRITE_TEXT_ALIGNMENT_CENTER);
+            Text(T(L"Sin coincidencias"), FontKind::Body, kMuted, view_, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         for (int i = 0; i < (int)lines_.size(); ++i) {
             const Line& l = lines_[i];
@@ -1002,14 +1002,14 @@ private:
         for (int i = 0; i < (int)lines_.size(); ++i) {
             if (lines_[i].group) continue;
             const InfoRow& row = sheet_->rows[lines_[i].row];
-            if (row.name == L"Tamaño" || ToLower(row.value) != q) continue;
+            if (row.name == T(L"Tamaño") || ToLower(row.value) != q) continue;
             selected_ = {lines_[i].row};
             cursor_ = anchor_ = i;
             EnsureVisible(i);
-            SetStatus(L"✓ Coincide con el " + row.name + (multi ? L" de " + row.group : L""), Tone::Good);
+            SetStatus(T(L"✓ Coincide con el ") + row.name + (multi ? T(L" de ") + row.group : L""), Tone::Good);
             return;
         }
-        SetStatus(L"✗ No coincide con ningún hash", Tone::Bad);
+        SetStatus(T(L"✗ No coincide con ningún hash"), Tone::Bad);
     }
 
     // --- actions ------------------------------------------------------------------------
@@ -1022,7 +1022,7 @@ private:
 
     void CopyRow(size_t row) {
         const InfoRow& r = sheet_->rows[row];
-        if (CopyTextToClipboard(hwnd_, r.value)) SetStatus(L"Copiado: " + r.name, Tone::Good);
+        if (CopyTextToClipboard(hwnd_, r.value)) SetStatus(T(L"Copiado: ") + r.name, Tone::Good);
     }
 
     void CopySelected() {
@@ -1030,7 +1030,7 @@ private:
         for (const auto& l : lines_)
             if (!l.group && selected_.count(l.row)) rows.push_back(l.row);
         if (rows.empty()) {
-            SetStatus(L"Selecciona una fila para copiarla (o doble clic)", Tone::Normal);
+            SetStatus(T(L"Selecciona una fila para copiarla (o doble clic)"), Tone::Normal);
             return;
         }
         if (rows.size() == 1) {
@@ -1039,8 +1039,8 @@ private:
         }
         std::wstring text;
         for (size_t r : rows) text += sheet_->rows[r].name + L": " + sheet_->rows[r].value + L"\r\n";
-        if (CopyTextToClipboard(hwnd_, text)) SetStatus(std::to_wstring(rows.size()) + L" filas copiadas", Tone::Good);
-        else SetStatus(L"No se pudo acceder al portapapeles", Tone::Bad);
+        if (CopyTextToClipboard(hwnd_, text)) SetStatus(std::to_wstring(rows.size()) + T(L" filas copiadas"), Tone::Good);
+        else SetStatus(T(L"No se pudo acceder al portapapeles"), Tone::Bad);
     }
 
     void CopyAll() {
@@ -1055,8 +1055,8 @@ private:
             text += row.name + L": " + row.value + L"\r\n";
             ++n;
         }
-        if (CopyTextToClipboard(hwnd_, text)) SetStatus(std::to_wstring(n) + L" filas copiadas", Tone::Good);
-        else SetStatus(L"No se pudo acceder al portapapeles", Tone::Bad);
+        if (CopyTextToClipboard(hwnd_, text)) SetStatus(std::to_wstring(n) + T(L" filas copiadas"), Tone::Good);
+        else SetStatus(T(L"No se pudo acceder al portapapeles"), Tone::Bad);
     }
 
     void Strip() {
@@ -1071,7 +1071,7 @@ private:
             if (!fs::is_directory(f, ec)) files.push_back(f);
         if (files.empty()) return;
         stripping_ = true;
-        SetStatus(L"Quitando metadatos…", Tone::Normal);
+        SetStatus(T(L"Quitando metadatos…"), Tone::Normal);
         std::thread([hwnd = hwnd_, files] {
             winrt::init_apartment(winrt::apartment_type::multi_threaded);
             auto* r = new JobResult(RunAction("tool:metadata", files, [](int, int) {}));
@@ -1084,23 +1084,23 @@ private:
         std::unique_ptr<JobResult> r(raw);
         stripping_ = false;
         if (!r->ok || r->outputs.empty()) {
-            SetStatus(r->message.empty() ? L"No se pudieron quitar los metadatos" : r->message, Tone::Bad);
+            SetStatus(r->message.empty() ? T(L"No se pudieron quitar los metadatos") : r->message, Tone::Bad);
             return;
         }
         stripOutputs_ = r->outputs;
         Layout();  // the button now reads "Mostrar en carpeta"
         std::wstring name = r->outputs.size() == 1 ? r->outputs[0].filename().wstring()
-                                                   : std::to_wstring(r->outputs.size()) + L" archivos";
-        SetStatus(L"✓ Guardado: " + name + (r->message.empty() ? L"" : L" · " + r->message), Tone::Good);
+                                                   : std::to_wstring(r->outputs.size()) + T(L" archivos");
+        SetStatus(T(L"✓ Guardado: ") + name + (r->message.empty() ? L"" : L" · " + r->message), Tone::Good);
     }
 
     // Lets the user point at exiftool.exe; the path is remembered and the sheet is read again with it.
     void ConnectExifTool() {
         ComPtr<IFileOpenDialog> dlg;
         if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return;
-        COMDLG_FILTERSPEC types[] = {{L"ExifTool", L"exiftool*.exe"}, {L"Programas", L"*.exe"}};
+        COMDLG_FILTERSPEC types[] = {{L"ExifTool", L"exiftool*.exe"}, {T(L"Programas"), L"*.exe"}};
         dlg->SetFileTypes(2, types);
-        dlg->SetTitle(L"Selecciona exiftool.exe");
+        dlg->SetTitle(T(L"Selecciona exiftool.exe"));
         fs::path current = ExifToolPath();
         ComPtr<IShellItem> folder;
         if (!current.empty() &&
@@ -1115,17 +1115,17 @@ private:
         CoTaskMemFree(raw);
 
         checkingExif_ = true;
-        SetStatus(L"Comprobando ExifTool…", Tone::Normal);
+        SetStatus(T(L"Comprobando ExifTool…"), Tone::Normal);
         std::thread([hwnd = hwnd_, picked, files = sheet_->files] {
             winrt::init_apartment(winrt::apartment_type::multi_threaded);
             auto* r = new JobResult;
             std::wstring version = ExifToolVersion(picked);
             if (version.empty()) {
-                *r = JobResult{false, {}, picked.filename().wstring() + L" no responde como ExifTool"};
+                *r = JobResult{false, {}, picked.filename().wstring() + T(L" no responde como ExifTool")};
             } else {
                 SetConfiguredExifTool(picked);
                 *r = RunAction("tool:info", files, [](int, int) {});
-                r->message = L"ExifTool " + version + L" conectado";
+                r->message = L"ExifTool " + version + T(L" conectado");
             }
             if (!PostMessageW(hwnd, WM_SHEET_READY, 0, (LPARAM)r)) delete r;
             winrt::uninit_apartment();
@@ -1136,7 +1136,7 @@ private:
         std::unique_ptr<JobResult> r(raw);
         checkingExif_ = false;
         if (!r->ok || !r->sheet) {
-            SetStatus(r->message.empty() ? L"No se pudo conectar ExifTool" : r->message, Tone::Bad);
+            SetStatus(r->message.empty() ? T(L"No se pudo conectar ExifTool") : r->message, Tone::Bad);
             return;
         }
         sheet_ = r->sheet;

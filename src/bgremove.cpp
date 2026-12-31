@@ -27,7 +27,7 @@ LearningModel Model() {
     HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(kModelResource), RT_RCDATA);
     HGLOBAL data = res ? LoadResource(nullptr, res) : nullptr;
     auto* bytes = data ? static_cast<const uint8_t*>(LockResource(data)) : nullptr;
-    if (!bytes) Fail(L"Falta el modelo para quitar fondos en el ejecutable");
+    if (!bytes) Fail(T(L"Falta el modelo para quitar fondos en el ejecutable"));
     InMemoryRandomAccessStream stream;
     DataWriter writer(stream);
     writer.WriteBytes(winrt::array_view<const uint8_t>(bytes, bytes + SizeofResource(nullptr, res)));
@@ -130,7 +130,7 @@ std::vector<float> PredictMask(const Image& img) {
     auto view = tensor.GetAsVectorView();
     std::vector<float> mask(view.Size());
     view.GetMany(0, mask);
-    if (mask.size() != size_t(kSide) * kSide) Fail(L"El modelo devolvió un resultado inesperado");
+    if (mask.size() != size_t(kSide) * kSide) Fail(T(L"El modelo devolvió un resultado inesperado"));
     auto [lo, hi] = std::minmax_element(mask.begin(), mask.end());
     float mn = *lo, range = std::max(*hi - *lo, 1e-6f);
     for (float& v : mask) v = (v - mn) / range;
@@ -140,12 +140,12 @@ std::vector<float> PredictMask(const Image& img) {
 }  // namespace
 
 SubjectMask DetectSubject(const Image& img) {
-    if (img.w == 0 || img.h == 0) Fail(L"Imagen vacía");
+    if (img.w == 0 || img.h == 0) Fail(T(L"Imagen vacía"));
     SubjectMask m;
     try {
         m.coarse = PredictMask(img);
     } catch (const winrt::hresult_error& e) {
-        Fail(L"Windows ML no pudo ejecutar el modelo (requiere Windows 10 2004 o superior): " +
+        Fail(T(L"Windows ML no pudo ejecutar el modelo (requiere Windows 10 2004 o superior): ") +
              std::wstring(e.message()));
     }
     // Edges are refined at up to 1024 px: enough for the guided filter, and fast to redo.
@@ -190,7 +190,7 @@ Image RemoveBackground(const Image& img) {
     ApplyCutout(out, DetectSubject(img), LoadCutoutSettings());
     size_t opaque = 0;
     for (size_t i = 3; i < out.px.size(); i += 4) opaque += out.px[i] > 127;
-    if (opaque < size_t(out.w) * out.h / 400) Fail(L"No se distingue ningún sujeto en la imagen");
+    if (opaque < size_t(out.w) * out.h / 400) Fail(T(L"No se distingue ningún sujeto en la imagen"));
     return out;
 }
 

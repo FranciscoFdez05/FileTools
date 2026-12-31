@@ -4,16 +4,21 @@
 #include "editor.h"
 #include "floatshelf.h"
 #include "gfx.h"
+#include "history.h"
 #include "infopanel.h"
 #include "media.h"
+#include "redact.h"
 #include "sendpanel.h"
 #include "settingspanel.h"
 #include "shellutil.h"
+#include "update.h"
 #include "wheel.h"
 
 #include <commctrl.h>
 #include <shellapi.h>
 #include <windowsx.h>
+
+#include <thread>
 
 #include <unknwn.h>
 #include <winrt/base.h>
@@ -29,9 +34,13 @@ constexpr UINT WM_HOOK_NAVKEY = WM_APP + 5;
 constexpr UINT WM_BACKGROUND_RESULT = WM_APP + 6;
 constexpr UINT WM_OPEN_SETTINGS = WM_APP + 7;  // sent by a second launch
 constexpr UINT WM_HOOK_LAUNCHER = WM_APP + 8;
+constexpr UINT WM_NEW_VERSION = WM_APP + 9;  // lParam: std::wstring*
 constexpr int kHotkeyId = 1;
 constexpr int kSettingsHotkeyId = 2;
 constexpr int kLauncherHotkeyId = 3;
+// Some apps start the OLE drag a little after the mouse moves, so a key pressed early is retried.
+constexpr UINT_PTR kDragRetryTimer = 1, kUpdateTimer = 2;
+constexpr int kDragRetryMs = 40, kDragRetries = 10;
 
 enum MenuId {
     ID_HELP = 1,
@@ -42,6 +51,10 @@ enum MenuId {
     ID_Q_BASE = 20,
     ID_STARTUP = 40,
     ID_CLOSE_FLOATS,
+    ID_CANCEL_JOBS,
+    ID_CLEAR_RECENT,
+    ID_LICENSES,
+    ID_RECENT = 60,  // + index
     ID_QUIT = 99,
 };
 constexpr DWORD kQualities[] = {60, 75, 85, 90, 95, 100};
@@ -53,17 +66,37 @@ UINT g_taskbarCreated;
 NOTIFYICONDATAW g_nid{};
 HICON g_icon;
 std::vector<fs::path> g_lastOutputs;
+bool g_balloonIsUpdate = false;  // what a click on the balloon opens
 
 // Drag detection state (hooks run on the UI thread).
 bool g_leftDown = false, g_dragging = false;
 POINT g_downPt{};
-bool g_modDown[3] = {};
+Mode g_retryMode{};
+int g_retriesLeft = 0;
 
-// Ctrl+Shift tapped on their own (no other key or click in between, released within a second)
+// Ctrl+Shift tapped on their own (no other key or click in between, released within half a second)
 // opens the launcher. Anything else keeps them working as part of other shortcuts.
-constexpr ULONGLONG kComboMaxMs = 1000;
+constexpr ULONGLONG kComboMaxMs = 500;
 bool g_comboArmed = false;
 ULONGLONG g_comboAt = 0;
+
+bool KeyIsDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+// Hooks miss events (lock screen, UAC, elevated windows), so a remembered press is checked against the
+// real state. Either button counts because the primary one may be swapped.
+bool DraggingNow() {
+    if (g_leftDown && !KeyIsDown(VK_LBUTTON) && !KeyIsDown(VK_RBUTTON)) g_leftDown = g_dragging = false;
+    return g_dragging;
+}
+
+// Any key or mouse button other than Shift, Ctrl and Alt.
+bool OtherKeyDown() {
+    for (int vk = 1; vk < 255; ++vk) {
+        if ((vk >= VK_SHIFT && vk <= VK_MENU) || (vk >= VK_LSHIFT && vk <= VK_RMENU)) continue;
+        if (KeyIsDown(vk)) return true;
+    }
+    return false;
+}
 
 LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
@@ -81,6 +114,9 @@ LRESULT CALLBACK MouseHook(int code, WPARAM wp, LPARAM lp) {
                 g_comboArmed = false;
                 PostMessageW(g_main, WM_HOOK_MOUSEDOWN, 0, MAKELPARAM(m->pt.x, m->pt.y));
                 break;
+            case WM_XBUTTONDOWN:
+            case WM_MOUSEWHEEL:
+            case WM_MOUSEHWHEEL: g_comboArmed = false; break;
             case WM_MOUSEMOVE:
                 if (g_leftDown && !g_dragging) {
                     int th = std::max(6, GetSystemMetrics(SM_CXDRAG) * 2);
@@ -117,21 +153,21 @@ LRESULT CALLBACK KeyboardHook(int code, WPARAM wp, LPARAM lp) {
         bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
         bool up = wp == WM_KEYUP || wp == WM_SYSKEYUP;
         int mod = ModifierIndex(k->vkCode);
+        // AltGr arrives as a made-up left Ctrl followed by the right Alt: only the Alt is real.
+        if (k->vkCode == VK_LCONTROL && (k->scanCode & 0x200)) return CallNextHookEx(g_keyHook, code, wp, lp);
         if (down && mod < 0) g_comboArmed = false;  // Ctrl+Shift+T, Win+..., etc.
         if (mod >= 0) {
             // Only fresh presses count, so auto-repeat and keys held before the drag are ignored.
-            if (down && !g_modDown[mod]) {
-                g_modDown[mod] = true;
-                if (g_dragging || wheel::KeyboardActive()) PostMessageW(g_main, WM_HOOK_MODIFIER, mod, 0);
+            // The system updates the key state after this hook, so here it still tells the previous one.
+            constexpr int kModVk[] = {VK_SHIFT, VK_CONTROL, VK_MENU};
+            if (down && !KeyIsDown(kModVk[mod])) {
+                bool dragging = DraggingNow();
+                if (dragging || wheel::KeyboardActive()) PostMessageW(g_main, WM_HOOK_MODIFIER, mod, 0);
                 // During a drag, Shift and Ctrl switch the file wheels instead.
-                if (mod == 2) g_comboArmed = false;
-                else if (g_modDown[0] && g_modDown[1] && !g_modDown[2] && !g_dragging &&
-                         AppSettings().launcherHotkey == kLauncherTapHotkey) {
-                    g_comboArmed = true;
-                    g_comboAt = GetTickCount64();
-                }
+                g_comboArmed = mod != 2 && KeyIsDown(kModVk[1 - mod]) && !KeyIsDown(VK_MENU) && !dragging &&
+                               AppSettings().launcherHotkey == kLauncherTapHotkey && !OtherKeyDown();
+                if (g_comboArmed) g_comboAt = GetTickCount64();
             } else if (up) {
-                g_modDown[mod] = false;
                 if (g_comboArmed && mod != 2) {
                     g_comboArmed = false;
                     if (GetTickCount64() - g_comboAt <= kComboMaxMs) PostMessageW(g_main, WM_HOOK_LAUNCHER, 0, 0);
@@ -188,6 +224,7 @@ HICON MakeAppIcon(int size) {
 }
 
 void Balloon(const std::wstring& title, const std::wstring& text, bool error = false) {
+    g_balloonIsUpdate = false;
     NOTIFYICONDATAW n = g_nid;
     n.uFlags = NIF_INFO;
     wcsncpy_s(n.szInfoTitle, title.c_str(), _TRUNCATE);
@@ -204,7 +241,7 @@ void AddTrayIcon() {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     g_nid.uCallbackMessage = WM_TRAY;
     g_nid.hIcon = g_icon;
-    wcscpy_s(g_nid.szTip, L"FileTools — arrastra un archivo y pulsa Mayús/Ctrl/Alt");
+    wcscpy_s(g_nid.szTip, T(L"FileTools — arrastra un archivo y pulsa Mayús/Ctrl/Alt"));
     Shell_NotifyIconW(NIM_ADD, &g_nid);
     g_nid.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
@@ -227,7 +264,7 @@ std::wstring RegisterHotkeys() {
         if (!RegisterHotKey(g_main, id, HotkeyMods(hotkey) | MOD_NOREPEAT, HotkeyVk(hotkey)))
             failed += (failed.empty() ? L"" : L" y ") + HotkeyName(hotkey);
     }
-    return failed.empty() ? L"" : L"No se pudo usar " + failed + L": lo usa otra aplicación o Windows.";
+    return failed.empty() ? L"" : T(L"No se pudo usar ") + failed + T(L": lo usa otra aplicación o Windows.");
 }
 
 void OpenSettings() {
@@ -238,37 +275,65 @@ void OpenSettings() {
 
 void ShowLauncherAtCursor() {
     // Games press Ctrl+Shift all the time; a wheel popping up over them would steal the focus.
-    if (FullscreenAppActive()) return;
+    if (GameOrFullscreenActive()) return;
     POINT pt;
     GetCursorPos(&pt);
     wheel::ShowLauncher(pt);
 }
 
+// Opens the wheel if a drag is really under way; otherwise tries again for a moment.
+void TryShowForDrag() {
+    if (DraggingNow() && !OleDragInProgress() && g_retriesLeft-- > 0) {
+        SetTimer(g_main, kDragRetryTimer, kDragRetryMs, nullptr);
+        return;
+    }
+    KillTimer(g_main, kDragRetryTimer);
+    if (!g_dragging || !OleDragInProgress()) return;
+    POINT pt;
+    GetCursorPos(&pt);
+    wheel::ShowForDrag(pt, g_retryMode);
+}
+
 void ShowHelp() {
     const Settings& s = AppSettings();
     std::wstring text =
-        L"Arrastra uno o varios archivos y, sin soltar el botón, pulsa:\n\n"
+        T(L"Arrastra uno o varios archivos y, sin soltar el botón, pulsa:\n\n"
         L"     Mayús  →  Convertir a otro formato\n"
         L"     Ctrl     →  Herramientas (comprimir, recortar, OCR…)\n"
         L"     Alt       →  Acciones (copiar, mover, ZIP, compartir…)\n\n"
         L"Suelta el archivo sobre una opción de la rueda. El resultado aparece en el centro: "
         L"arrástralo a donde quieras o haz clic para verlo en el Explorador. Puedes pulsar otra tecla "
         L"durante el arrastre para cambiar de rueda.\n\n"
-        L"Con archivos seleccionados en el Explorador, pulsa " + HotkeyName(s.wheelHotkey) +
-        L" para abrir la rueda con el teclado (flechas, Intro, Tab, Esc).\n\n" + HotkeyName(s.launcherHotkey) +
-        (s.launcherHotkey == kLauncherTapHotkey ? L" (pulsar y soltar)" : L"") + L" abre la Lanzadera: capturas de pantalla (región, ventana o pantalla completa) y los programas que "
-        L"añadas.\n\n" + HotkeyName(s.settingsHotkey) +
-        L" (o clic en el icono de la bandeja) abre los ajustes, donde también puedes cambiar estos atajos.\n\n"
-        L"Todo se procesa en local. Audio y vídeo requieren ffmpeg.";
+        L"Con archivos seleccionados en el Explorador, pulsa ") + HotkeyName(s.wheelHotkey) +
+        T(L" para abrir la rueda con el teclado (flechas, Intro, Tab, Esc).\n\n") + HotkeyName(s.launcherHotkey) +
+        (s.launcherHotkey == kLauncherTapHotkey ? T(L" (pulsar y soltar)") : L"") + T(L" abre la Lanzadera: capturas de pantalla (región, ventana o pantalla completa) y los programas que "
+        L"añadas.\n\n") + HotkeyName(s.settingsHotkey) +
+        T(L" (o clic en el icono de la bandeja) abre los ajustes, donde también puedes cambiar estos atajos.\n\n"
+        L"Todo se procesa en local. Audio y vídeo requieren ffmpeg.");
     MessageBoxW(nullptr, text.c_str(), L"FileTools", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+}
+
+// Opens the licences of the bundled libraries, embedded as resource 202.
+void ShowLicenses() {
+    HRSRC found = FindResourceW(nullptr, MAKEINTRESOURCEW(202), RT_RCDATA);
+    HGLOBAL loaded = found ? LoadResource(nullptr, found) : nullptr;
+    wchar_t temp[MAX_PATH + 1] = {};
+    if (!loaded || !GetTempPathW(MAX_PATH + 1, temp)) return;
+    fs::path file = fs::path(temp) / L"FileTools THIRD-PARTY-NOTICES.txt";
+    try {
+        WriteFileBytes(file, std::string(static_cast<const char*>(LockResource(loaded)), SizeofResource(nullptr, found)));
+    } catch (const AppError&) {
+        return;
+    }
+    ShellExecuteW(nullptr, L"open", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void ShowTrayMenu() {
     const Settings& s = AppSettings();
     HMENU out = CreatePopupMenu();
-    AppendMenuW(out, MF_STRING | (s.outputMode == 0 ? MF_CHECKED : 0), ID_OUT_NEXT, L"Junto al original");
-    AppendMenuW(out, MF_STRING | (s.outputMode == 1 ? MF_CHECKED : 0), ID_OUT_DOWNLOADS, L"Descargas");
-    AppendMenuW(out, MF_STRING | (s.outputMode == 2 ? MF_CHECKED : 0), ID_OUT_DESKTOP, L"Escritorio");
+    AppendMenuW(out, MF_STRING | (s.outputMode == 0 ? MF_CHECKED : 0), ID_OUT_NEXT, T(L"Junto al original"));
+    AppendMenuW(out, MF_STRING | (s.outputMode == 1 ? MF_CHECKED : 0), ID_OUT_DOWNLOADS, T(L"Descargas"));
+    AppendMenuW(out, MF_STRING | (s.outputMode == 2 ? MF_CHECKED : 0), ID_OUT_DESKTOP, T(L"Escritorio"));
     HMENU quality = CreatePopupMenu();
     for (int i = 0; i < (int)std::size(kQualities); ++i)
         AppendMenuW(quality, MF_STRING | (s.quality == kQualities[i] ? MF_CHECKED : 0), ID_Q_BASE + i,
@@ -277,16 +342,30 @@ void ShowTrayMenu() {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, L"FileTools");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | MF_DEFAULT, ID_SETTINGS, (L"Ajustes…\t" + HotkeyName(s.settingsHotkey)).c_str());
-    AppendMenuW(menu, MF_STRING, ID_HELP, L"Cómo se usa…");
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)out, L"Guardar resultados en");
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)quality, L"Calidad al convertir (JPG, WEBP, AVIF, HEIC)");
-    AppendMenuW(menu, MF_STRING | (s.startWithWindows ? MF_CHECKED : 0), ID_STARTUP, L"Iniciar con Windows");
-    AppendMenuW(menu, MF_STRING, ID_CLOSE_FLOATS, L"Cerrar tarjetas flotantes");
+    AppendMenuW(menu, MF_STRING | MF_DEFAULT, ID_SETTINGS, (T(L"Ajustes…\t") + HotkeyName(s.settingsHotkey)).c_str());
+    AppendMenuW(menu, MF_STRING, ID_HELP, T(L"Cómo se usa…"));
+    std::vector<fs::path> recent = RecentResults();
+    HMENU recentMenu = CreatePopupMenu();
+    for (size_t i = 0; i < recent.size(); ++i) {
+        std::wstring label = recent[i].filename().wstring();
+        for (size_t at = 0; (at = label.find(L'&', at)) != std::wstring::npos; at += 2) label.insert(at, 1, L'&');
+        AppendMenuW(recentMenu, MF_STRING, ID_RECENT + i, label.c_str());
+    }
+    AppendMenuW(recentMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(recentMenu, MF_STRING, ID_CLEAR_RECENT, T(L"Borrar la lista"));
+    if (int jobs = wheel::RunningJobs())
+        AppendMenuW(menu, MF_STRING, ID_CANCEL_JOBS,
+                    (T(L"Cancelar tareas en curso (") + std::to_wstring(jobs) + L")").c_str());
+    AppendMenuW(menu, MF_POPUP | (recent.empty() ? MF_GRAYED : 0), (UINT_PTR)recentMenu, T(L"Resultados recientes"));
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)out, T(L"Guardar resultados en"));
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)quality, T(L"Calidad al convertir (JPG, WEBP, AVIF, HEIC)"));
+    AppendMenuW(menu, MF_STRING | (s.startWithWindows ? MF_CHECKED : 0), ID_STARTUP, T(L"Iniciar con Windows"));
+    AppendMenuW(menu, MF_STRING, ID_CLOSE_FLOATS, T(L"Cerrar tarjetas flotantes"));
     AppendMenuW(menu, MF_STRING | MF_DISABLED, 0,
-                FfmpegPath().empty() ? L"ffmpeg: no encontrado (audio/vídeo desactivados)" : L"ffmpeg: detectado");
+                FfmpegPath().empty() ? T(L"ffmpeg: no encontrado (audio/vídeo desactivados)") : T(L"ffmpeg: detectado"));
+    AppendMenuW(menu, MF_STRING, ID_LICENSES, T(L"Licencias…"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, ID_QUIT, L"Salir");
+    AppendMenuW(menu, MF_STRING, ID_QUIT, T(L"Salir"));
 
     POINT pt;
     GetCursorPos(&pt);
@@ -297,12 +376,16 @@ void ShowTrayMenu() {
     Settings& w = AppSettings();
     if (cmd == ID_SETTINGS) OpenSettings();
     else if (cmd == ID_HELP) ShowHelp();
+    else if (cmd == ID_LICENSES) ShowLicenses();
     else if (cmd >= ID_OUT_NEXT && cmd <= ID_OUT_DESKTOP) w.outputMode = cmd - ID_OUT_NEXT;
     else if (cmd >= ID_Q_BASE && cmd < ID_Q_BASE + std::size(kQualities)) w.quality = kQualities[cmd - ID_Q_BASE];
     else if (cmd == ID_STARTUP) {
         w.startWithWindows = !w.startWithWindows;
         ApplyStartWithWindows(w.startWithWindows);
     } else if (cmd == ID_CLOSE_FLOATS) CloseAllFloatShelves();
+    else if (cmd == ID_CANCEL_JOBS) wheel::CancelJobs();
+    else if (cmd == ID_CLEAR_RECENT) ClearRecent();
+    else if (cmd >= ID_RECENT && cmd < ID_RECENT + recent.size()) RevealInExplorer({recent[cmd - ID_RECENT]});
     else if (cmd == ID_QUIT) DestroyWindow(g_main);
     SaveSettings();
 }
@@ -314,13 +397,22 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     switch (msg) {
         case WM_HOOK_MODIFIER: {
-            POINT pt;
-            GetCursorPos(&pt);
-            Mode mode = Mode(wp);
-            if (wheel::KeyboardActive()) wheel::SetMode(mode);
-            else if (g_dragging && OleDragInProgress(g_downPt)) wheel::ShowForDrag(pt, mode);
+            if (wheel::KeyboardActive()) {
+                wheel::SetMode(Mode(wp));
+                return 0;
+            }
+            g_retryMode = Mode(wp);
+            g_retriesLeft = kDragRetries;
+            TryShowForDrag();
             return 0;
         }
+        case WM_TIMER:
+            if (wp == kDragRetryTimer) TryShowForDrag();
+            if (wp == kUpdateTimer) {
+                SetTimer(hwnd, kUpdateTimer, 6 * 3600 * 1000, nullptr);
+                CheckForUpdates(hwnd, WM_NEW_VERSION);
+            }
+            return 0;
         case WM_HOOK_DRAG_END: wheel::OnDragEnded(); return 0;
         case WM_HOOK_MOUSEDOWN: wheel::OnGlobalMouseDown(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}); return 0;
         case WM_HOOK_NAVKEY: wheel::OnNavKey((UINT)wp); return 0;
@@ -329,10 +421,10 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_HOTKEY:
             if (wp == kSettingsHotkeyId) OpenSettings();
             if (wp == kLauncherHotkeyId) ShowLauncherAtCursor();
-            if (wp == kHotkeyId) {
+            if (wp == kHotkeyId && !GameOrFullscreenActive()) {
                 auto files = ExplorerSelection();
                 if (files.empty()) {
-                    Balloon(L"FileTools", L"Selecciona archivos en el Explorador o en el Escritorio primero.");
+                    Balloon(L"FileTools", T(L"Selecciona archivos en el Explorador o en el Escritorio primero."));
                 } else {
                     POINT pt;
                     GetCursorPos(&pt);
@@ -340,6 +432,12 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             return 0;
+        case WM_NEW_VERSION: {
+            std::unique_ptr<std::wstring> version(reinterpret_cast<std::wstring*>(lp));
+            Balloon(L"FileTools " + *version, T(L"Hay una versión nueva. Haz clic aquí para descargarla."));
+            g_balloonIsUpdate = true;
+            return 0;
+        }
         case WM_BACKGROUND_RESULT: {
             std::unique_ptr<JobResult> r(reinterpret_cast<JobResult*>(lp));
             if (r->sheet) {
@@ -347,13 +445,13 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 GetCursorPos(&pt);
                 OpenInfoPanel(r->sheet, pt);
             } else if (!r->ok) {
-                Balloon(L"No se pudo completar", r->message, true);
+                Balloon(T(L"No se pudo completar"), r->message, true);
             } else if (!r->outputs.empty()) {
                 g_lastOutputs = r->outputs;
                 if (!AppSettings().notifications) return 0;
                 std::wstring name = r->outputs.size() == 1 ? r->outputs[0].filename().wstring()
-                                                           : std::to_wstring(r->outputs.size()) + L" archivos";
-                Balloon(L"Listo", name + (r->message.empty() ? L"" : L"\n" + r->message));
+                                                           : std::to_wstring(r->outputs.size()) + T(L" archivos");
+                Balloon(T(L"Listo"), name + (r->message.empty() ? L"" : L"\n" + r->message));
             }
             return 0;
         }
@@ -364,7 +462,8 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case NIN_SELECT:
                 case NIN_KEYSELECT: OpenSettings(); break;
                 case NIN_BALLOONUSERCLICK:
-                    if (!g_lastOutputs.empty()) RevealInExplorer(g_lastOutputs);
+                    if (g_balloonIsUpdate) ShellExecuteW(nullptr, L"open", kReleasesUrl, nullptr, nullptr, SW_SHOWNORMAL);
+                    else if (!g_lastOutputs.empty()) RevealInExplorer(g_lastOutputs);
                     break;
             }
             return 0;
@@ -377,20 +476,35 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 // Headless mode used for scripting and tests:
-//   FileTools.exe --run <action-id> [--log <file>] <files...>
+//   FileTools.exe --run <action-id> [--log <file>] [--defaults] [--lang es|en] [--cancel-after <ms>] <files...>
+// --defaults ignores the user's settings; --cancel-after cancels the action as the wheel would, for the tests.
 int RunCli(int argc, wchar_t** argv) {
     std::string id = WideToUtf8(argv[2]);
     fs::path log;
     std::vector<fs::path> files;
+    bool defaults = false;
+    DWORD language = 0;
+    int cancelAfter = -1;
     for (int i = 3; i < argc; ++i) {
         if (!wcscmp(argv[i], L"--log") && i + 1 < argc) log = argv[++i];
+        else if (!wcscmp(argv[i], L"--defaults")) defaults = true;
+        else if (!wcscmp(argv[i], L"--cancel-after") && i + 1 < argc) cancelAfter = _wtoi(argv[++i]);
+        else if (!wcscmp(argv[i], L"--lang") && i + 1 < argc) language = wcscmp(argv[++i], L"en") ? 1 : 2;
         else files.push_back(fs::absolute(argv[i]));
     }
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     ULONG_PTR token;
     Gdiplus::GdiplusStartupInput input;
     Gdiplus::GdiplusStartup(&token, &input, nullptr);
-    LoadSettings();
+    if (!defaults) LoadSettings();
+    if (language) AppSettings().language = language;
+    static JobContext context;  // outlives the detached thread
+    JobScope scope(&context);
+    if (cancelAfter >= 0)
+        std::thread([cancelAfter] {
+            Sleep(DWORD(cancelAfter));
+            context.cancel = true;
+        }).detach();
     JobResult r = RunAction(id, files, [](int, int) {});
     std::wstring text = std::wstring(r.ok ? L"OK" : L"ERROR") + L"\t" + r.message + L"\n";
     for (const auto& o : r.outputs) text += o.wstring() + L"\n";
@@ -414,12 +528,31 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         ULONG_PTR tok;
         Gdiplus::GdiplusStartupInput in;
         Gdiplus::GdiplusStartup(&tok, &in, nullptr);
+        LoadSettings();
         OpenEditor(fs::absolute(argv[3]), EditorMode(_wtoi(argv[2])));
         MSG m;
         while (GetMessageW(&m, nullptr, 0, 0) > 0) {
             TranslateMessage(&m);
             DispatchMessageW(&m);
             if (!FindWindowW(L"FileTools.Editor", nullptr) && !FindWindowW(L"FileTools.Float", nullptr)) break;
+        }
+        CloseAllFloatShelves();
+        Gdiplus::GdiplusShutdown(tok);
+        return 0;
+    }
+    if (argc >= 3 && !wcscmp(argv[1], L"--redact")) {
+        // --redact <image or pdf>: opens the redaction window standalone.
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        OleInitialize(nullptr);
+        ULONG_PTR tok;
+        Gdiplus::GdiplusStartupInput in;
+        Gdiplus::GdiplusStartup(&tok, &in, nullptr);
+        LoadSettings();
+        OpenRedactWindow(fs::absolute(argv[2]));
+        MSG m;
+        while ((RedactWindowsOpen() || FindWindowW(L"FileTools.Float", nullptr)) && GetMessageW(&m, nullptr, 0, 0) > 0) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
         }
         CloseAllFloatShelves();
         Gdiplus::GdiplusShutdown(tok);
@@ -498,7 +631,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             AllowSetForegroundWindow(pid);
             PostMessageW(running, WM_OPEN_SETTINGS, 0, 0);
         } else {
-            MessageBoxW(nullptr, L"FileTools ya se está ejecutando (icono en la bandeja del sistema).", L"FileTools",
+            MessageBoxW(nullptr, T(L"FileTools ya se está ejecutando (icono en la bandeja del sistema)."), L"FileTools",
                         MB_OK | MB_ICONINFORMATION);
         }
         return 0;
@@ -535,15 +668,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, MouseHook, inst, 0);
     g_keyHook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardHook, inst, 0);
     if (std::wstring error = RegisterHotkeys(); !error.empty())
-        Balloon(L"FileTools", error + L" Cámbialo en los ajustes.");
+        Balloon(L"FileTools", error + T(L" Cámbialo en los ajustes."));
     if (argc >= 2 && !wcscmp(argv[1], L"--settings")) OpenSettings();
 
     if (!AppSettings().welcomed) {
         AppSettings().welcomed = 1;
         SaveSettings();
-        Balloon(L"FileTools está activo",
-                L"Arrastra un archivo y pulsa Mayús (convertir), Ctrl (herramientas) o Alt (acciones).");
+        Balloon(T(L"FileTools está activo"),
+                T(L"Arrastra un archivo y pulsa Mayús (convertir), Ctrl (herramientas) o Alt (acciones)."));
     }
+
+    SetTimer(g_main, kUpdateTimer, 30 * 1000, nullptr);  // not while Windows is still starting
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

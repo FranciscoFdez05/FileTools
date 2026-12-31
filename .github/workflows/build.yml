@@ -1,0 +1,172 @@
+name: Compilar
+
+on:
+  push:
+    branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    name: Compilar (${{ matrix.arch }})
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        arch: [x64, x86, arm64]
+    env:
+      ARCH: ${{ matrix.arch }}
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\vcpkg-cache,readwrite
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar la versión y las traducciones
+        shell: pwsh
+        run: |
+          python tests/check_i18n.py
+          if ($LASTEXITCODE) { exit 1 }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME.TrimStart('v')
+            if (-not (Select-String -Path CMakeLists.txt -SimpleMatch "project(FileTools VERSION $version ")) {
+              throw "La etiqueta $env:GITHUB_REF_NAME no coincide con la versión de CMakeLists.txt"
+            }
+            .\packaging\release-notes.ps1 -Version $version -Output out-notes.md
+          }
+
+      - uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ matrix.arch }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ matrix.arch }}-
+
+      - name: Compilar
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vcpkg-cache | Out-Null
+          $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
+          # The pinned baseline may be newer than the copy of vcpkg on the runner.
+          git -C $env:VCPKG_ROOT fetch --quiet origin
+          .\build.ps1 -Arch $env:ARCH -BuildDir "$PWD\out\ci"
+
+      # Optional: runs only when the repository has a certificate in its secrets.
+      - name: Firmar el programa
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE_BASE64 }}
+          PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+        run: .\packaging\sign.ps1 out\ci\Release\FileTools.exe
+
+      - name: Empaquetar
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          .\packaging\package.ps1 -Arch $env:ARCH -BuildDir "$PWD\out\ci"
+          # Installer of the previous version, to test the update. 1.3.1 was only published for x64.
+          $old = "$PWD\out\ci\Release\FileTools.exe"
+          if ($env:ARCH -eq 'x64') {
+            gh release download 1.3.1 --pattern FileTools.exe --dir out\old
+            if ($LASTEXITCODE) { exit 1 }
+            $old = "$PWD\out\old\FileTools.exe"
+          }
+          .\packaging\package.ps1 -Arch $env:ARCH -BuildDir "$PWD\out\ci" -PreviousExe $old -PreviousVersion 1.3.1
+
+      - name: Firmar el instalador
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE_BASE64 }}
+          PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+        run: .\packaging\sign.ps1 (Get-Item out\release\*-setup.exe).FullName
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: out/release
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: previous-${{ matrix.arch }}
+          path: out/previous
+          if-no-files-found: error
+
+  test:
+    name: Probar (${{ matrix.arch }})
+    needs: build
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest }
+          - { arch: x86, os: windows-latest }
+          - { arch: arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: previous-${{ matrix.arch }}
+          path: previous
+
+      - name: Instalar ffmpeg para las pruebas
+        shell: pwsh
+        run: choco install ffmpeg --no-progress -y
+
+      - name: Pruebas del programa
+        shell: pwsh
+        run: python tests/run_tests.py (Get-Item "release\*-win-$env:ARCH-portable.exe").FullName --require ffmpeg
+
+      - name: Pruebas del portable y del instalador
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'FileTools VERSION (\d+\.\d+\.\d+)').Groups[1].Value
+          .\packaging\test-package.ps1 -Arch $env:ARCH -Version $version -Release release -Previous previous
+
+  release:
+    name: Crear el borrador
+    if: github.ref_type == 'tag'
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+      - name: Crear la release en borrador
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $files = Get-ChildItem release -File | Sort-Object Name
+          if ($files.Count -ne 6) { throw "Se esperaban 6 archivos y hay $($files.Count)" }
+          $sums = $files | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)`n" }
+          [IO.File]::WriteAllText("$PWD\release\SHA256SUMS", -join $sums)
+          .\packaging\release-notes.ps1 -Version $version -Output notes.md
+          .\packaging\winget.ps1 -Version $version -Release release
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem release -File).FullName --draft --verify-tag --title "FileTools $version" --notes-file notes.md
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winget-manifests
+          path: out/winget

@@ -2,6 +2,7 @@
 
 #include "editor.h"
 #include "gfx.h"
+#include "history.h"
 #include "image.h"
 #include "shellutil.h"
 
@@ -61,7 +62,7 @@ public:
         ReleaseDC(nullptr, screen);
         if (!bitmap_) {
             DeleteDC(dc_);
-            Fail(L"No hay memoria para capturar la pantalla");
+            Fail(T(L"No hay memoria para capturar la pantalla"));
         }
         bits_ = static_cast<uint8_t*>(bits);
         old_ = SelectObject(dc_, bitmap_);
@@ -140,7 +141,7 @@ fs::path KnownFolderPath(REFKNOWNFOLDERID id) {
 fs::path NewCapturePath() {
     fs::path base = KnownFolderPath(FOLDERID_Screenshots);
     if (base.empty()) base = KnownFolderPath(FOLDERID_Pictures);
-    fs::path dir = OutputDir(base / L"captura");
+    fs::path dir = OutputDir(base / T(L"captura"));
     std::error_code ec;
     fs::create_directories(dir, ec);
     wchar_t stamp[32];
@@ -148,7 +149,7 @@ fs::path NewCapturePath() {
     std::tm local{};
     localtime_s(&local, &now);
     wcsftime(stamp, 32, L"%Y-%m-%d %H.%M.%S", &local);
-    return UniquePath(dir, std::wstring(L"Captura ") + stamp, L"png");
+    return UniquePath(dir, std::wstring(T(L"Captura ")) + stamp, L"png");
 }
 
 std::wstring SizeText(const RECT& r) {
@@ -203,7 +204,7 @@ private:
         else if (target_ == Target::Screen) sel_ = ToClient(MonitorRectAt(at_));
         ClampSelection();
         LayoutToolbar();
-        hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kClass, L"Captura de pantalla", WS_POPUP, origin_.x,
+        hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kClass, T(L"Captura de pantalla"), WS_POPUP, origin_.x,
                                 origin_.y, shot_->Width(), shot_->Height(), nullptr, nullptr, inst_, nullptr);
         if (!hwnd_) {
             shot_.reset();
@@ -279,9 +280,9 @@ private:
     }
 
     void LayoutToolbar() {
-        buttons_ = {{Command::Copy, kGlyphCopy, L"Copiar", {}},
-                    {Command::Save, kGlyphSave, L"Guardar", {}},
-                    {Command::Edit, kGlyphEdit, L"Editar", {}},
+        buttons_ = {{Command::Copy, kGlyphCopy, T(L"Copiar"), {}},
+                    {Command::Save, kGlyphSave, T(L"Guardar"), {}},
+                    {Command::Edit, kGlyphEdit, T(L"Editar"), {}},
                     {Command::Cancel, kGlyphClose, L"", {}}};
         if (!hasSel_) return;
         Font font = LabelFont();
@@ -314,7 +315,7 @@ private:
     }
 
     static const wchar_t* HintText() {
-        return L"Arrastra para elegir la zona  ·  clic en una ventana para capturarla  ·  Esc para salir";
+        return T(L"Arrastra para elegir la zona  ·  clic en una ventana para capturarla  ·  Esc para salir");
     }
 
     bool ShowHandles() const { return hasSel_ && drag_ != Drag::New; }
@@ -531,13 +532,14 @@ private:
         fs::path out;
         try {
             ::Image img = Crop();
-            if (copy && !CopyImageToClipboard(hwnd_, img)) Fail(L"No se pudo acceder al portapapeles");
+            if (copy && !CopyImageToClipboard(hwnd_, img)) Fail(T(L"No se pudo acceder al portapapeles"));
             if (save) {
                 out = NewCapturePath();
                 SaveImage(img, out, ImgFmt::Png);
                 r.outputs = {out};
+                AddRecent(r.outputs);
             }
-            r.message = (copy ? L"Copiada al portapapeles · " : L"") + SizeText(sel_);
+            r.message = (copy ? T(L"Copiada al portapapeles · ") : L"") + SizeText(sel_);
         } catch (const AppError& e) {
             r = JobResult{false, {}, e.message};
         }

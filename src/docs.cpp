@@ -732,15 +732,16 @@ const short kHelveticaBold[95] = {
     278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
     611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584};
 
+const short kTimes[95] = {
+    250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278, 500, 500, 500, 500,
+    500, 500, 500, 500, 500, 500, 278, 278, 564, 564, 564, 444, 921, 722, 667, 667, 722, 611, 556, 722,
+    722, 333, 389, 722, 611, 889, 722, 722, 556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333,
+    278, 333, 469, 500, 333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278, 500, 278, 778, 500, 500,
+    500, 500, 333, 389, 278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541};
+
 double AnsiWidth(const std::string& s, int font, double size) {
-    // Accented Latin-1 letters measure like their base letter.
-    static const char kBase[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
-    const short* table = font == 2 ? kHelveticaBold : kHelvetica;
     double w = 0;
-    for (unsigned char c : s) {
-        if (c >= 0xC0) c = (unsigned char)kBase[c - 0xC0];
-        w += (c >= 32 && c <= 126) ? table[c - 32] : 556;
-    }
+    for (unsigned char c : s) w += StandardCharWidth(c, font == 2 ? StandardFont::HelveticaBold : StandardFont::Helvetica);
     return w * size / 1000.0;
 }
 
@@ -926,4 +927,12 @@ void WriteDocument(const fs::path& path, const Doc& doc) {
     else if (ext == L"html" || ext == L"htm") WriteTextFile(path, ToHtml(doc, BaseNameOf(path)));
     else if (ext == L"pdf") WriteTextPdf(path, doc);
     else WriteTextFile(path, ToTxt(doc));
+}
+
+int StandardCharWidth(unsigned char c, StandardFont font) {
+    // Accented Latin-1 letters measure like their base letter.
+    static const char kBase[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
+    const short* table = font == StandardFont::Times ? kTimes : font == StandardFont::HelveticaBold ? kHelveticaBold : kHelvetica;
+    if (c >= 0xC0) c = (unsigned char)kBase[c - 0xC0];
+    return c >= 32 && c <= 126 ? table[c - 32] : font == StandardFont::Times ? 500 : 556;
 }

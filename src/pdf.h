@@ -6,7 +6,8 @@
 // Renders every page of a PDF (Windows.Data.Pdf). Must run on an MTA thread.
 uint32_t PdfPageCount(const fs::path& path);
 void PdfRenderPages(const fs::path& path, double dpi,
-                    const std::function<void(uint32_t index, uint32_t count, Image&& page)>& onPage);
+                    const std::function<void(uint32_t index, uint32_t count, Image&& page)>& onPage,
+                    const std::function<bool(uint32_t index)>& wanted = nullptr);  // null: every page
 
 // Minimal PDF 1.4 writer.
 class PdfWriter {

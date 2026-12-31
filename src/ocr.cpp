@@ -8,6 +8,7 @@
 #include <winrt/Windows.Storage.Streams.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <regex>
 
@@ -15,11 +16,11 @@ using namespace winrt;
 using namespace winrt::Windows::Graphics::Imaging;
 using namespace winrt::Windows::Media::Ocr;
 
-std::vector<OcrLine> RunOcr(const Image& src) {
+std::vector<::OcrLine> RunOcr(const Image& src) {
     OcrEngine engine = OcrEngine::TryCreateFromUserProfileLanguages();
     if (!engine)
-        Fail(L"OCR no disponible: añade un idioma con \"Reconocimiento óptico de caracteres\" en Configuración > "
-             L"Hora e idioma");
+        Fail(T(L"OCR no disponible: añade un idioma con \"Reconocimiento óptico de caracteres\" en Configuración > "
+             L"Hora e idioma"));
     Image img = Flatten(src, 255, 255, 255);
     double scale = 1.0;
     uint32_t maxDim = OcrEngine::MaxImageDimension();
@@ -40,7 +41,7 @@ std::vector<OcrLine> RunOcr(const Image& src) {
     try {
         result = engine.RecognizeAsync(bitmap).get();
     } catch (const hresult_error& e) {
-        Fail(L"Error de OCR: " + std::wstring(e.message()));
+        Fail(T(L"Error de OCR: ") + std::wstring(e.message()));
     }
     std::vector<::OcrLine> lines;
     float inv = float(1.0 / scale);
@@ -64,7 +65,7 @@ std::vector<OcrLine> RunOcr(const Image& src) {
     return lines;
 }
 
-std::vector<std::wstring> OcrParagraphs(const std::vector<OcrLine>& lines) {
+std::vector<std::wstring> OcrParagraphs(const std::vector<::OcrLine>& lines) {
     std::vector<std::wstring> paras;
     if (lines.empty()) return paras;
     std::vector<float> heights;
@@ -92,7 +93,7 @@ std::vector<std::wstring> OcrParagraphs(const std::vector<OcrLine>& lines) {
     return paras;
 }
 
-int RedactSensitive(Image& img, const std::vector<OcrLine>& lines) {
+std::vector<OcrBox> FindSensitive(const std::vector<::OcrLine>& lines) {
     static const std::wregex patterns[] = {
         std::wregex(LR"([\w.+-]+@[\w-]+(\.[\w-]+)+)"),                       // e-mail
         std::wregex(LR"(\+?\d[\d ().-]{7,}\d)"),                             // phone numbers, long digit runs
@@ -101,7 +102,7 @@ int RedactSensitive(Image& img, const std::vector<OcrLine>& lines) {
         std::wregex(LR"(\b\d{4,}\b)"),                                       // any 4+ digit number
         std::wregex(LR"(https?://\S+)", std::regex::icase),                  // URLs
     };
-    int count = 0;
+    std::vector<OcrBox> found;
     for (const auto& line : lines) {
         // Rebuild the line from words to map regex matches back to word boxes.
         std::wstring text;
@@ -122,10 +123,15 @@ int RedactSensitive(Image& img, const std::vector<OcrLine>& lines) {
         for (size_t k = 0; k < hit.size(); ++k) {
             if (!hit[k]) continue;
             const auto& b = line.words[k].box;
-            int pad = std::max(2, int(b.h * 0.15f));
-            FillRect(img, int(b.x) - pad, int(b.y) - pad, int(b.w) + pad * 2, int(b.h) + pad * 2, 0xFF000000);
-            ++count;
+            float pad = std::max(2.0f, std::floor(b.h * 0.15f));
+            found.push_back({b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2});
         }
     }
-    return count;
+    return found;
+}
+
+int RedactSensitive(Image& img, const std::vector<::OcrLine>& lines) {
+    auto boxes = FindSensitive(lines);
+    for (const auto& b : boxes) FillRect(img, int(b.x), int(b.y), int(std::ceil(b.w)), int(std::ceil(b.h)), 0xFF000000);
+    return int(boxes.size());
 }

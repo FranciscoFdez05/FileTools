@@ -207,11 +207,11 @@ private:
 };
 
 uint16_t Le16(const std::vector<uint8_t>& d, size_t at) {
-    if (at + 2 > d.size()) Fail(L"ZIP dañado");
+    if (at + 2 > d.size()) Fail(T(L"ZIP dañado"));
     return uint16_t(d[at] | (d[at + 1] << 8));
 }
 uint32_t Le32(const std::vector<uint8_t>& d, size_t at) {
-    if (at + 4 > d.size()) Fail(L"ZIP dañado");
+    if (at + 4 > d.size()) Fail(T(L"ZIP dañado"));
     return uint32_t(d[at]) | (uint32_t(d[at + 1]) << 8) | (uint32_t(d[at + 2]) << 16) | (uint32_t(d[at + 3]) << 24);
 }
 
@@ -223,7 +223,7 @@ std::vector<uint8_t> Inflate(const uint8_t* data, size_t size, size_t expected) 
     try {
         Inflater(data, size, out).Run();
     } catch (const std::exception&) {
-        Fail(L"Datos comprimidos dañados");
+        Fail(T(L"Datos comprimidos dañados"));
     }
     return out;
 }
@@ -281,7 +281,7 @@ std::string ZipWriter::Finish() {
 }
 
 ZipReader::ZipReader(const fs::path& path) : data_(ReadFileBytes(path)) {
-    if (data_.size() < 22) Fail(L"No es un archivo ZIP/DOCX válido");
+    if (data_.size() < 22) Fail(T(L"No es un archivo ZIP/DOCX válido"));
     size_t eocd = std::string::npos;
     size_t stop = data_.size() > 65557 ? data_.size() - 65557 : 0;
     for (size_t i = data_.size() - 22 + 1; i-- > stop;)
@@ -289,18 +289,18 @@ ZipReader::ZipReader(const fs::path& path) : data_(ReadFileBytes(path)) {
             eocd = i;
             break;
         }
-    if (eocd == std::string::npos) Fail(L"No es un archivo ZIP/DOCX válido");
+    if (eocd == std::string::npos) Fail(T(L"No es un archivo ZIP/DOCX válido"));
     uint16_t count = Le16(data_, eocd + 10);
     size_t at = Le32(data_, eocd + 16);
     for (uint16_t i = 0; i < count; ++i) {
-        if (Le32(data_, at) != 0x02014b50) Fail(L"ZIP dañado");
+        if (Le32(data_, at) != 0x02014b50) Fail(T(L"ZIP dañado"));
         Entry e;
         e.method = Le16(data_, at + 10);
         e.csize = Le32(data_, at + 20);
         e.usize = Le32(data_, at + 24);
         uint16_t nameLen = Le16(data_, at + 28), extraLen = Le16(data_, at + 30), commentLen = Le16(data_, at + 32);
         e.localOffset = Le32(data_, at + 42);
-        if (at + 46 + nameLen > data_.size()) Fail(L"ZIP dañado");
+        if (at + 46 + nameLen > data_.size()) Fail(T(L"ZIP dañado"));
         e.name.assign(reinterpret_cast<const char*>(data_.data() + at + 46), nameLen);
         entries_.push_back(std::move(e));
         at += 46 + nameLen + extraLen + commentLen;
@@ -323,13 +323,13 @@ std::vector<std::string> ZipReader::Names() const {
 
 std::vector<uint8_t> ZipReader::Read(const std::string& name) const {
     const Entry* e = Find(name);
-    if (!e) Fail(L"Falta " + Utf8ToWide(name) + L" en el archivo");
+    if (!e) Fail(T(L"Falta ") + Utf8ToWide(name) + T(L" en el archivo"));
     size_t lh = e->localOffset;
-    if (Le32(data_, lh) != 0x04034b50) Fail(L"ZIP dañado");
+    if (Le32(data_, lh) != 0x04034b50) Fail(T(L"ZIP dañado"));
     size_t start = lh + 30 + Le16(data_, lh + 26) + Le16(data_, lh + 28);
-    if (start + e->csize > data_.size()) Fail(L"ZIP dañado");
+    if (start + e->csize > data_.size()) Fail(T(L"ZIP dañado"));
     const uint8_t* p = data_.data() + start;
     if (e->method == 0) return std::vector<uint8_t>(p, p + e->csize);
     if (e->method == 8) return Inflate(p, e->csize, e->usize);
-    Fail(L"Método de compresión ZIP no soportado");
+    Fail(T(L"Método de compresión ZIP no soportado"));
 }

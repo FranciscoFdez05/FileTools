@@ -57,10 +57,10 @@ void RemoveLauncherApp(size_t index) {
 
 void RunLauncherApp(size_t index) {
     std::vector<fs::path> paths = LoadPaths();
-    if (index >= paths.size()) Fail(L"Ese programa ya no está en la Lanzadera");
+    if (index >= paths.size()) Fail(T(L"Ese programa ya no está en la Lanzadera"));
     const fs::path& path = paths[index];
     std::error_code ec;
-    if (!fs::exists(path, ec)) Fail(L"No se encuentra " + path.filename().wstring() + L". Quítalo con clic derecho.");
+    if (!fs::exists(path, ec)) Fail(T(L"No se encuentra ") + path.filename().wstring() + T(L". Quítalo con clic derecho."));
     // A bare .exe runs in its own folder, as when started from Explorer; some programs look for files there.
     std::wstring dir = path.parent_path().wstring();
     SHELLEXECUTEINFOW info{sizeof(info)};
@@ -71,6 +71,6 @@ void RunLauncherApp(size_t index) {
     if (!ShellExecuteExW(&info)) {
         // The user turning down the UAC prompt is not an error worth reporting.
         if (GetLastError() == ERROR_CANCELLED) return;
-        Fail(L"No se pudo abrir " + path.stem().wstring());
+        Fail(T(L"No se pudo abrir ") + path.stem().wstring());
     }
 }

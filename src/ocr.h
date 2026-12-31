@@ -18,5 +18,7 @@ struct OcrLine {
 std::vector<OcrLine> RunOcr(const Image& img);
 // Groups recognised lines into paragraphs.
 std::vector<std::wstring> OcrParagraphs(const std::vector<OcrLine>& lines);
+// Boxes around e-mails, phone numbers, IDs, IBAN/card numbers and URLs, slightly padded.
+std::vector<OcrBox> FindSensitive(const std::vector<OcrLine>& lines);
 // Black-boxes e-mails, phone numbers, IDs, IBAN/card numbers. Returns number of redactions.
 int RedactSensitive(Image& img, const std::vector<OcrLine>& lines);

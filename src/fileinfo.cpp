@@ -26,7 +26,7 @@ std::wstring Trim(std::wstring s) {
 
 std::wstring Thousands(uint64_t v) {
     std::wstring s = std::to_wstring(v);
-    for (int i = (int)s.size() - 3; i > 0; i -= 3) s.insert(i, L".");
+    for (int i = (int)s.size() - 3; i > 0; i -= 3) s.insert(i, EnglishUi() ? L"," : L".");
     return s;
 }
 
@@ -44,16 +44,16 @@ std::wstring FileTimeText(const FILETIME& ft) {
 
 std::wstring AttributesText(DWORD a) {
     static const std::pair<DWORD, const wchar_t*> names[] = {
-        {FILE_ATTRIBUTE_READONLY, L"Solo lectura"}, {FILE_ATTRIBUTE_HIDDEN, L"Oculto"},
-        {FILE_ATTRIBUTE_SYSTEM, L"Sistema"},        {FILE_ATTRIBUTE_ARCHIVE, L"Archivo"},
-        {FILE_ATTRIBUTE_COMPRESSED, L"Comprimido"}, {FILE_ATTRIBUTE_ENCRYPTED, L"Cifrado"},
-        {FILE_ATTRIBUTE_SPARSE_FILE, L"Disperso"},  {FILE_ATTRIBUTE_REPARSE_POINT, L"Vínculo"},
-        {FILE_ATTRIBUTE_OFFLINE, L"Sin conexión"},  {FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, L"En la nube"},
+        {FILE_ATTRIBUTE_READONLY, T(L"Solo lectura")}, {FILE_ATTRIBUTE_HIDDEN, T(L"Oculto")},
+        {FILE_ATTRIBUTE_SYSTEM, T(L"Sistema")},        {FILE_ATTRIBUTE_ARCHIVE, T(L"Archivo")},
+        {FILE_ATTRIBUTE_COMPRESSED, T(L"Comprimido")}, {FILE_ATTRIBUTE_ENCRYPTED, T(L"Cifrado")},
+        {FILE_ATTRIBUTE_SPARSE_FILE, T(L"Disperso")},  {FILE_ATTRIBUTE_REPARSE_POINT, T(L"Vínculo")},
+        {FILE_ATTRIBUTE_OFFLINE, T(L"Sin conexión")},  {FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, T(L"En la nube")},
     };
     std::wstring s;
     for (auto& [bit, name] : names)
         if (a & bit) s += (s.empty() ? L"" : L", ") + std::wstring(name);
-    return s.empty() ? L"Ninguno" : s;
+    return s.empty() ? T(L"Ninguno") : s;
 }
 
 HANDLE OpenForRead(const fs::path& p) {
@@ -99,10 +99,10 @@ void AddFileSystem(const fs::path& f, const std::wstring& group, std::vector<Inf
     auto add = [&](const wchar_t* name, std::wstring value) {
         if (!value.empty()) rows.push_back({group, name, std::move(value)});
     };
-    add(L"Nombre", f.filename().wstring());
-    add(L"Carpeta", f.parent_path().wstring());
+    add(T(L"Nombre"), f.filename().wstring());
+    add(T(L"Carpeta"), f.parent_path().wstring());
     SHFILEINFOW sfi{};
-    if (SHGetFileInfoW(f.c_str(), 0, &sfi, sizeof(sfi), SHGFI_TYPENAME)) add(L"Tipo", sfi.szTypeName);
+    if (SHGetFileInfoW(f.c_str(), 0, &sfi, sizeof(sfi), SHGFI_TYPENAME)) add(T(L"Tipo"), sfi.szTypeName);
 
     WIN32_FILE_ATTRIBUTE_DATA a{};
     if (!GetFileAttributesExW(f.c_str(), GetFileExInfoStandard, &a)) return;
@@ -118,19 +118,19 @@ void AddFileSystem(const fs::path& f, const std::wstring& group, std::vector<Inf
                 bytes += it->file_size(ec);
             }
         }
-        add(L"Tamaño", SizeText(bytes));
-        add(L"Contenido", Thousands(count) + L" archivos");
+        add(T(L"Tamaño"), SizeText(bytes));
+        add(T(L"Contenido"), Thousands(count) + T(L" archivos"));
     } else {
-        add(L"Tamaño", SizeText((uint64_t(a.nFileSizeHigh) << 32) | a.nFileSizeLow));
+        add(T(L"Tamaño"), SizeText((uint64_t(a.nFileSizeHigh) << 32) | a.nFileSizeLow));
     }
-    add(L"Creado", FileTimeText(a.ftCreationTime));
-    add(L"Modificado", FileTimeText(a.ftLastWriteTime));
-    add(L"Último acceso", FileTimeText(a.ftLastAccessTime));
-    add(L"Atributos", AttributesText(a.dwFileAttributes));
+    add(T(L"Creado"), FileTimeText(a.ftCreationTime));
+    add(T(L"Modificado"), FileTimeText(a.ftLastWriteTime));
+    add(T(L"Último acceso"), FileTimeText(a.ftLastAccessTime));
+    add(T(L"Atributos"), AttributesText(a.dwFileAttributes));
 
     for (const auto& s : AlternateStreams(f)) {
         if (s.name != L"Zone.Identifier") {
-            add((L"Flujo alternativo"), s.name + L" · " + SizeText(s.size));
+            add((T(L"Flujo alternativo")), s.name + L" · " + SizeText(s.size));
             continue;
         }
         // "Mark of the Web": Windows remembers where a download came from.
@@ -144,14 +144,14 @@ void AddFileSystem(const fs::path& f, const std::wstring& group, std::vector<Inf
             if (eq == std::wstring::npos) continue;
             std::wstring key = line.substr(0, eq), value = line.substr(eq + 1);
             if (key == L"ZoneId") {
-                static const wchar_t* zones[] = {L"Equipo local", L"Intranet", L"Sitios de confianza", L"Internet",
-                                                 L"Sitios restringidos"};
+                const wchar_t* zones[] = {T(L"Equipo local"), L"Intranet", T(L"Sitios de confianza"), L"Internet",
+                                                 T(L"Sitios restringidos")};
                 int z = _wtoi(value.c_str());
-                add(L"Descargado (zona)", z >= 0 && z < 5 ? std::wstring(zones[z]) : value);
+                add(T(L"Descargado (zona)"), z >= 0 && z < 5 ? std::wstring(zones[z]) : value);
             } else if (key == L"HostUrl") {
-                add(L"Descargado de", value);
+                add(T(L"Descargado de"), value);
             } else if (key == L"ReferrerUrl") {
-                add(L"Página de origen", value);
+                add(T(L"Página de origen"), value);
             }
         }
     }
@@ -295,7 +295,7 @@ int AddExifTool(const fs::path& exe, const fs::path& f, const std::wstring& pref
     }
     if (tags == 0 && r.exitCode != 0) {
         std::wstring err = FirstLine(r.output);
-        rows.push_back({prefix + L"ExifTool", L"Error", err.empty() ? L"No se pudo leer el archivo" : err});
+        rows.push_back({prefix + L"ExifTool", L"Error", err.empty() ? T(L"No se pudo leer el archivo") : err});
     }
     return tags;
 }
@@ -345,13 +345,13 @@ std::vector<InfoRow> FileHashes(const fs::path& f, const std::wstring& group) {
         if (BCryptOpenAlgorithmProvider(&a.alg, a.id, nullptr, 0) < 0 ||
             BCryptCreateHash(a.alg, &a.hash, nullptr, 0, nullptr, 0, 0) < 0) {
             cleanup();
-            Fail(std::wstring(a.name) + L" no disponible");
+            Fail(std::wstring(a.name) + T(L" no disponible"));
         }
     }
     HANDLE h = OpenForRead(f);
     if (h == INVALID_HANDLE_VALUE) {
         cleanup();
-        Fail(L"No se pudo leer " + f.filename().wstring());
+        Fail(T(L"No se pudo leer ") + f.filename().wstring());
     }
     std::vector<uint8_t> buf(1 << 20);
     DWORD n = 0;
@@ -359,6 +359,11 @@ std::vector<InfoRow> FileHashes(const fs::path& f, const std::wstring& group) {
     while (ReadFile(h, buf.data(), (DWORD)buf.size(), &n, nullptr) && n) {
         total += n;
         for (auto& a : algos) BCryptHashData(a.hash, buf.data(), n, 0);
+        if (JobCancelled()) {
+            CloseHandle(h);
+            cleanup();
+            throw Cancelled{};
+        }
     }
     CloseHandle(h);
 
@@ -377,7 +382,7 @@ std::vector<InfoRow> FileHashes(const fs::path& f, const std::wstring& group) {
         rows.push_back({group, a.name, hex});
     }
     cleanup();
-    rows.push_back({group, L"Tamaño", SizeText(total)});
+    rows.push_back({group, T(L"Tamaño"), SizeText(total)});
     return rows;
 }
 
@@ -392,8 +397,9 @@ fs::path ExifToolPath() {
     }
     wchar_t buf[MAX_PATH];
     std::vector<fs::path> candidates;
-    if (GetEnvironmentVariableW(L"ProgramFiles", buf, MAX_PATH))
-        candidates.push_back(fs::path(buf) / L"ExifTool" / L"ExifTool.exe");
+    for (const wchar_t* folder : {L"ProgramFiles", L"ProgramW6432"})  // see FindProgram
+        if (GetEnvironmentVariableW(folder, buf, MAX_PATH))
+            candidates.push_back(fs::path(buf) / L"ExifTool" / L"ExifTool.exe");
     if (GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH))
         candidates.push_back(fs::path(buf) / L"Programs" / L"ExifTool" / L"ExifTool.exe");
     for (auto& c : candidates)
@@ -415,7 +421,7 @@ std::wstring ExifToolVersion(const fs::path& exe) {
 }
 
 int CollectMetadata(const fs::path& f, const std::wstring& prefix, std::vector<InfoRow>& rows) {
-    AddFileSystem(f, prefix + L"Archivo", rows);
+    AddFileSystem(f, prefix + T(L"Archivo"), rows);
     AddShellProperties(f, prefix + L"Windows", rows);
     std::error_code ec;
     fs::path exe = ExifToolPath();
@@ -426,7 +432,7 @@ int CollectMetadata(const fs::path& f, const std::wstring& prefix, std::vector<I
 bool StripWithExifTool(const fs::path& in, const fs::path& out, bool keepOrientation, std::wstring& error) {
     fs::path exe = ExifToolPath();
     if (exe.empty()) {
-        error = L"ExifTool no está instalado";
+        error = T(L"ExifTool no está instalado");
         return false;
     }
     std::vector<std::wstring> args = {L"-all="};
@@ -439,7 +445,7 @@ bool StripWithExifTool(const fs::path& in, const fs::path& out, bool keepOrienta
     fs::remove(out, ec);
     error = FirstLine(r.output);
     if (error.starts_with(L"Error: ")) error.erase(0, 7);
-    if (error.empty()) error = L"ExifTool no pudo quitar los metadatos";
+    if (error.empty()) error = T(L"ExifTool no pudo quitar los metadatos");
     return false;
 }
 
@@ -465,7 +471,7 @@ void StripOfficeMetadata(const fs::path& in, const fs::path& out) {
         }
         changed = true;
     }
-    if (!changed) Fail(L"El documento no tiene propiedades que quitar");
+    if (!changed) Fail(T(L"El documento no tiene propiedades que quitar"));
     WriteFileBytes(out, w.Finish());
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "filetools",
-  "version-string": "1.3.1",
+  "version-string": "1.4.0",
   "dependencies": [
     "libwebp",
     {
@@ -9,7 +9,8 @@
         "aom"
       ]
     },
-    "lunasvg"
+    "lunasvg",
+    "qpdf"
   ],
   "builtin-baseline": "bf19794383e8fb95eba5aa553235bc8ec2271688"
 }

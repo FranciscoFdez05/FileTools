@@ -3,6 +3,7 @@
 #include "bgremove.h"
 #include "floatshelf.h"
 #include "gfx.h"
+#include "history.h"
 #include "image.h"
 
 #include <commctrl.h>
@@ -514,7 +515,7 @@ private:
             } catch (const AppError& e) {
                 r->error = e.message;
             } catch (const std::exception&) {
-                r->error = L"No se pudo detectar el sujeto";
+                r->error = T(L"No se pudo detectar el sujeto");
             }
             if (!PostMessageW(hwnd, WM_MASK_READY, (WPARAM)gen, (LPARAM)r)) delete r;
             winrt::uninit_apartment();
@@ -538,12 +539,12 @@ private:
     void Save() {
         CommitText();
         if (cutoutOn_ && !mask_) {
-            MessageBoxW(hwnd_, L"Espera a que termine de detectar el sujeto.", L"FileTools", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(hwnd_, T(L"Espera a que termine de detectar el sujeto."), L"FileTools", MB_OK | MB_ICONINFORMATION);
             return;
         }
         if (OutputTooLarge()) {
-            std::wstring msg = L"La imagen escalada superaría " + std::to_wstring(kMaxScaledDim) +
-                               L" px de lado. Baja la escala.";
+            std::wstring msg = T(L"La imagen escalada superaría ") + std::to_wstring(kMaxScaledDim) +
+                               T(L" px de lado. Baja la escala.");
             MessageBoxW(hwnd_, msg.c_str(), L"FileTools", MB_OK | MB_ICONINFORMATION);
             return;
         }
@@ -574,10 +575,11 @@ private:
             bool onlyScaled = scaled && !cut && adjust_.Neutral() && shapes_.empty() && CropIsFull();
             ImgFmt fmt;
             if (cut || !ParseImgFmt(ExtOf(file_), fmt) || !CanEncode(fmt)) fmt = ImgFmt::Png;
-            fs::path out = OutPath(file_, ImgFmtExt(fmt), cut ? L"sin fondo" : onlyScaled ? L"escalado" : L"editado");
+            fs::path out = OutPath(file_, ImgFmtExt(fmt), cut ? T(L"sin fondo") : onlyScaled ? T(L"escalado") : T(L"editado"));
             EncodeOpts opts;
             opts.quality = 95;
             SaveImage(img, out, fmt, opts);
+            AddRecent({out});
             SetCursor(old);
             RECT wr;
             GetWindowRect(hwnd_, &wr);
@@ -585,7 +587,7 @@ private:
             DestroyWindow(hwnd_);
         } catch (const AppError& e) {
             SetCursor(old);
-            MessageBoxW(hwnd_, e.message.c_str(), L"No se pudo guardar", MB_OK | MB_ICONERROR);
+            MessageBoxW(hwnd_, e.message.c_str(), T(L"No se pudo guardar"), MB_OK | MB_ICONERROR);
         }
     }
 
@@ -604,19 +606,19 @@ private:
             const wchar_t* label;
             wchar_t glyph;
             EditorMode m;
-        } tabs[] = {{ID_TAB_ADJUST, L"Ajustes", 0xE9E9, EditorMode::Adjust},
-                    {ID_TAB_ANNOTATE, L"Anotar", 0xE70F, EditorMode::Annotate},
-                    {ID_TAB_CROP, L"Recortar", 0xE7A8, EditorMode::Crop},
-                    {ID_TAB_BG, L"Fondo", kGlyphWand, EditorMode::Background},
-                    {ID_TAB_RESIZE, L"Tamaño", kGlyphResize, EditorMode::Resize}};
+        } tabs[] = {{ID_TAB_ADJUST, T(L"Ajustes"), 0xE9E9, EditorMode::Adjust},
+                    {ID_TAB_ANNOTATE, T(L"Anotar"), 0xE70F, EditorMode::Annotate},
+                    {ID_TAB_CROP, T(L"Recortar"), 0xE7A8, EditorMode::Crop},
+                    {ID_TAB_BG, T(L"Fondo"), kGlyphWand, EditorMode::Background},
+                    {ID_TAB_RESIZE, T(L"Tamaño"), kGlyphResize, EditorMode::Resize}};
         static_assert(std::size(tabs) == kTabCount);
         for (auto& t : tabs) {
             Button b{RectF(tx, ty, kTabW * s, th), t.label, t.glyph, t.id, mode_ == t.m};
             buttons_.push_back(b);
             tx += kTabStep * s;
         }
-        buttons_.push_back({RectF(c.Width - kPad * s - 110 * s, ty, 110 * s, th), L"Guardar", 0xE74E, ID_SAVE, false, true});
-        buttons_.push_back({RectF(c.Width - kPad * s - 228 * s, ty, 110 * s, th), L"Cancelar", 0, ID_CANCEL});
+        buttons_.push_back({RectF(c.Width - kPad * s - 110 * s, ty, 110 * s, th), T(L"Guardar"), 0xE74E, ID_SAVE, false, true});
+        buttons_.push_back({RectF(c.Width - kPad * s - 228 * s, ty, 110 * s, th), T(L"Cancelar"), 0, ID_CANCEL});
 
         RectF p = PanelRect();
         float x = p.X + kPad * s, w = p.Width - kPad * 2 * s, y = p.Y + kPad * s;
@@ -635,35 +637,35 @@ private:
             y += 44 * s;
         };
         if (mode_ == EditorMode::Adjust) {
-            title(L"AJUSTES");
-            slider(L"Brillo", &adjust_.brightness, -100, 100, true);
-            slider(L"Contraste", &adjust_.contrast, -100, 100, true);
-            slider(L"Saturación", &adjust_.saturation, -100, 100, true);
-            slider(L"Temperatura", &adjust_.temperature, -100, 100, true);
-            slider(L"Nitidez", &adjust_.sharpness, 0, 100, true);
+            title(T(L"AJUSTES"));
+            slider(T(L"Brillo"), &adjust_.brightness, -100, 100, true);
+            slider(T(L"Contraste"), &adjust_.contrast, -100, 100, true);
+            slider(T(L"Saturación"), &adjust_.saturation, -100, 100, true);
+            slider(T(L"Temperatura"), &adjust_.temperature, -100, 100, true);
+            slider(T(L"Nitidez"), &adjust_.sharpness, 0, 100, true);
             y += 6 * s;
-            title(L"TRANSFORMAR");
+            title(T(L"TRANSFORMAR"));
             float half = (w - 8 * s) / 2;
-            buttons_.push_back({RectF(x, y, half, 36 * s), L"Rotar", 0xE7AD, ID_ROTATE});
-            buttons_.push_back({RectF(x + half + 8 * s, y, half, 36 * s), L"Voltear", 0xE8AB, ID_FLIP});
+            buttons_.push_back({RectF(x, y, half, 36 * s), T(L"Rotar"), 0xE7AD, ID_ROTATE});
+            buttons_.push_back({RectF(x + half + 8 * s, y, half, 36 * s), T(L"Voltear"), 0xE8AB, ID_FLIP});
             y += 44 * s;
-            fullButton(L"Restablecer", 0xE72C, ID_RESET_ADJUST);
+            fullButton(T(L"Restablecer"), 0xE72C, ID_RESET_ADJUST);
         } else if (mode_ == EditorMode::Annotate) {
-            title(L"HERRAMIENTA");
+            title(T(L"HERRAMIENTA"));
             const struct {
                 Tool t;
                 const wchar_t* label;
                 wchar_t glyph;
-            } tools[] = {{Tool::Pen, L"Lápiz", 0xEE56},    {Tool::Marker, L"Resaltar", 0xE7E6},
-                         {Tool::Arrow, L"Flecha", 0xE72A}, {Tool::Rect, L"Rectángulo", 0xE739},
-                         {Tool::Ellipse, L"Elipse", 0xEA3A}, {Tool::Text, L"Texto", 0xE8D2}};
+            } tools[] = {{Tool::Pen, T(L"Lápiz"), 0xEE56},    {Tool::Marker, T(L"Resaltar"), 0xE7E6},
+                         {Tool::Arrow, T(L"Flecha"), 0xE72A}, {Tool::Rect, T(L"Rectángulo"), 0xE739},
+                         {Tool::Ellipse, T(L"Elipse"), 0xEA3A}, {Tool::Text, T(L"Texto"), 0xE8D2}};
             float cw = (w - 16 * s) / 3;
             for (int i = 0; i < 6; ++i) {
                 RectF r(x + (i % 3) * (cw + 8 * s), y + (i / 3) * 66 * s, cw, 58 * s);
                 buttons_.push_back({r, tools[i].label, tools[i].glyph, ID_TOOL + int(tools[i].t), tool_ == tools[i].t});
             }
             y += 140 * s;
-            title(L"COLOR");
+            title(T(L"COLOR"));
             float d = 28 * s, gap = (w - d * 7) / 6;
             for (int i = 0; i < 7; ++i) {
                 Button b{RectF(x + i * (d + gap), y, d, d), L"", 0, ID_COLOR + i, color_ == i};
@@ -671,24 +673,24 @@ private:
                 buttons_.push_back(b);
             }
             y += d + 18 * s;
-            slider(L"Grosor", &stroke_, 1, 40, false);
+            slider(T(L"Grosor"), &stroke_, 1, 40, false);
             float half = (w - 8 * s) / 2;
-            buttons_.push_back({RectF(x, y, half, 36 * s), L"Deshacer", 0xE7A7, ID_UNDO});
-            buttons_.push_back({RectF(x + half + 8 * s, y, half, 36 * s), L"Borrar", 0xE74D, ID_CLEAR});
+            buttons_.push_back({RectF(x, y, half, 36 * s), T(L"Deshacer"), 0xE7A7, ID_UNDO});
+            buttons_.push_back({RectF(x + half + 8 * s, y, half, 36 * s), T(L"Borrar"), 0xE74D, ID_CLEAR});
             y += 44 * s;
         } else if (mode_ == EditorMode::Background) {
-            title(L"QUITAR FONDO");
-            Button toggle{RectF(x, y, w, 36 * s), cutoutOn_ ? L"Fondo quitado" : L"Quitar fondo", kGlyphWand, ID_CUTOUT,
+            title(T(L"QUITAR FONDO"));
+            Button toggle{RectF(x, y, w, 36 * s), cutoutOn_ ? T(L"Fondo quitado") : T(L"Quitar fondo"), kGlyphWand, ID_CUTOUT,
                           cutoutOn_};
             buttons_.push_back(toggle);
             y += 50 * s;
-            slider(L"Umbral", &cutout_.threshold, 0, 100, true, 50);
-            slider(L"Borde suave", &cutout_.softness, 0, 100, true, 50);
-            fullButton(L"Restablecer", 0xE72C, ID_RESET_BG);
+            slider(T(L"Umbral"), &cutout_.threshold, 0, 100, true, 50);
+            slider(T(L"Borde suave"), &cutout_.softness, 0, 100, true, 50);
+            fullButton(T(L"Restablecer"), 0xE72C, ID_RESET_BG);
             infoY_ = y + 8 * s;
         } else if (mode_ == EditorMode::Resize) {
-            title(L"ESCALA");
-            slider(L"Escala", &scalePct_, kScaleMin, kScaleMax, false, 100, L" %");
+            title(T(L"ESCALA"));
+            slider(T(L"Escala"), &scalePct_, kScaleMin, kScaleMax, false, 100, L" %");
             float half = (w - 8 * s) / 2;
             for (int i = 0; i < int(std::size(kScalePresets)); ++i) {
                 RectF r(x + (i % 2) * (half + 8 * s), y + (i / 2) * 44 * s, half, 36 * s);
@@ -696,18 +698,18 @@ private:
                 buttons_.push_back({r, label, 0, ID_SCALE + i, !Stretched() && scalePct_ == kScalePresets[i]});
             }
             y += 140 * s;
-            fullButton(L"Restablecer", 0xE72C, ID_RESET_SCALE);
+            fullButton(T(L"Restablecer"), 0xE72C, ID_RESET_SCALE);
             infoY_ = y + 8 * s;
         } else {
-            title(L"PROPORCIÓN");
+            title(T(L"PROPORCIÓN"));
             float half = (w - 8 * s) / 2;
             for (int i = 0; i < 6; ++i) {
                 RectF r(x + (i % 2) * (half + 8 * s), y + (i / 2) * 44 * s, half, 36 * s);
-                buttons_.push_back({r, kAspects[i].label, 0, ID_ASPECT + i, aspect_ == i});
+                buttons_.push_back({r, T(kAspects[i].label), 0, ID_ASPECT + i, aspect_ == i});
             }
             y += 140 * s;
-            fullButton(L"Auto (bordes)", 0xE7A8, ID_AUTOCROP);
-            fullButton(L"Restablecer", 0xE72C, ID_RESET_CROP);
+            fullButton(T(L"Auto (bordes)"), 0xE7A8, ID_AUTOCROP);
+            fullButton(T(L"Restablecer"), 0xE72C, ID_RESET_CROP);
             infoY_ = y + 8 * s;
         }
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -780,7 +782,7 @@ private:
 
         if (detecting_) {
             Font bf(gfx::TextFamily(), 13 * s_, FontStyleBold, UnitPixel);
-            std::wstring msg = L"Detectando el sujeto…";
+            std::wstring msg = T(L"Detectando el sujeto…");
             float tw = gfx::TextWidth(g, msg, bf) + 40 * s_, th = 40 * s_;
             RectF pill(c.X + (c.Width - tw) / 2, c.Y + (c.Height - th) / 2, tw, th);
             GraphicsPath pp;
@@ -927,10 +929,10 @@ private:
         for (const auto& b : buttons_)
             if (b.r.Y >= kToolbarH * s_) PaintButton(g, b);
         if (mode_ == EditorMode::Background) {
-            std::wstring info = detecting_ ? L"Detectando el sujeto…"
+            std::wstring info = detecting_ ? T(L"Detectando el sujeto…")
                                 : !bgError_.empty() ? bgError_
-                                : L"Sube el umbral para quitar más fondo y bájalo para conservar más del sujeto. "
-                                  L"El borde suave difumina el contorno.\n\nSe guarda como PNG con transparencia.";
+                                : T(L"Sube el umbral para quitar más fondo y bájalo para conservar más del sujeto. "
+                                  L"El borde suave difumina el contorno.\n\nSe guarda como PNG con transparencia.");
             RectF box(p.X + kPad * s_, infoY_, p.Width - kPad * 2 * s_, p.Y + p.Height - infoY_ - kPad * s_);
             SolidBrush tone(!bgError_.empty() ? Color(255, 240, 110, 100) : kSub);
             g.DrawString(info.c_str(), -1, &f, box, nullptr, &tone);
@@ -944,12 +946,12 @@ private:
             SIZE o = OutputSize();
             std::wstring info = std::to_wstring(o.cx) + L" × " + std::to_wstring(o.cy) + L" px";
             if (Stretched())
-                info += L"\nAncho " + std::to_wstring(std::lround(scaleX_ * 100)) + L" % · alto " +
+                info += T(L"\nAncho ") + std::to_wstring(std::lround(scaleX_ * 100)) + T(L" % · alto ") +
                         std::to_wstring(std::lround(scaleY_ * 100)) + L" %";
-            info += L"\n\nArrastra una esquina para escalar o un lado para estirar o encoger solo el ancho o el alto. "
-                    L"La línea discontinua marca el tamaño original.";
-            if (!CropIsFull()) info += L"\nSe escala la zona recortada.";
-            if (OutputTooLarge()) info += L"\nDemasiado grande: máximo " + std::to_wstring(kMaxScaledDim) + L" px de lado.";
+            info += T(L"\n\nArrastra una esquina para escalar o un lado para estirar o encoger solo el ancho o el alto. "
+                    L"La línea discontinua marca el tamaño original.");
+            if (!CropIsFull()) info += T(L"\nSe escala la zona recortada.");
+            if (OutputTooLarge()) info += T(L"\nDemasiado grande: máximo ") + std::to_wstring(kMaxScaledDim) + T(L" px de lado.");
             RectF box(p.X + kPad * s_, infoY_, p.Width - kPad * 2 * s_, p.Y + p.Height - infoY_ - kPad * s_);
             SolidBrush tone(OutputTooLarge() ? Color(255, 240, 110, 100) : kSub);
             g.DrawString(info.c_str(), -1, &f, box, nullptr, &tone);

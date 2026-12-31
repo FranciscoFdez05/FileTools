@@ -414,7 +414,7 @@ public:
     void Paint(const uint8_t* data, size_t size) {
         ComPtr<IStream> stream;
         stream.Attach(SHCreateMemStream(data, (UINT)size));
-        if (!stream) Fail(L"Sin memoria para leer el SVG");
+        if (!stream) Fail(T(L"Sin memoria para leer el SVG"));
         ComPtr<IXmlReader> reader;
         CheckHr(CreateXmlReader(__uuidof(IXmlReader), reinterpret_cast<void**>(reader.GetAddressOf()), nullptr),
                 L"XmlLite");
@@ -440,7 +440,7 @@ public:
             }
         }
         // Browsers refuse malformed XML too; drawing a partial set of labels would hide the problem.
-        if (FAILED(hr)) Fail(L"SVG no válido: el XML está mal formado");
+        if (FAILED(hr)) Fail(T(L"SVG no válido: el XML está mal formado"));
     }
 
 private:

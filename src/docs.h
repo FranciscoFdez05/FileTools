@@ -26,5 +26,9 @@ Doc ReadDocument(const fs::path& path);
 // Format chosen from the extension: txt, md, html, docx, pdf.
 void WriteDocument(const fs::path& path, const Doc& doc);
 
+// Width of a Windows-1252 character in thousandths of the font size, for the PDF fonts every reader has.
+enum class StandardFont { Helvetica, HelveticaBold, Times };
+int StandardCharWidth(unsigned char c, StandardFont font);
+
 std::wstring ReadTextFile(const fs::path& path);
 void WriteTextFile(const fs::path& path, const std::wstring& text);

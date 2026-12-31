@@ -47,7 +47,7 @@ Prepared Prepare(const std::vector<fs::path>& files) {
         for (const auto& f : files) {
             std::error_code ec;
             if (fs::is_directory(f, ec)) {
-                if (f.filename().empty()) Fail(L"No se puede enviar una unidad entera");
+                if (f.filename().empty()) Fail(T(L"No se puede enviar una unidad entera"));
                 if (p.tempDir.empty()) p.tempDir = MakeTempDir();
                 fs::path zip = UniquePath(p.tempDir, f.filename().wstring(), L"zip");
                 CreateArchive(zip, f.parent_path(), {f.filename().wstring()});
@@ -56,7 +56,7 @@ Prepared Prepare(const std::vector<fs::path>& files) {
                 p.files.push_back(f);
             }
         }
-        if (p.files.empty()) p.error = L"No hay archivos que enviar";
+        if (p.files.empty()) p.error = T(L"No hay archivos que enviar");
     } catch (const AppError& e) {
         p.error = e.message;
     } catch (const std::exception& e) {
@@ -105,7 +105,7 @@ public:
         const RECT& wa = mi.rcWork;
         int w = r.right - r.left, h = std::min(int(r.bottom - r.top), int(wa.bottom - wa.top));
         int x = wa.left + (wa.right - wa.left - w) / 2, y = wa.top + (wa.bottom - wa.top - h) / 2;
-        CreateWindowExW(0, kClass, L"Enviar a otro dispositivo", kStyle, x, y, w, h, nullptr, nullptr, inst, this);
+        CreateWindowExW(0, kClass, T(L"Enviar a otro dispositivo"), kStyle, x, y, w, h, nullptr, nullptr, inst, this);
         if (!hwnd_) return;
         glass_ = ApplyBackdrop(hwnd_);
         ShowWindow(hwnd_, SW_SHOWNORMAL);
@@ -120,7 +120,7 @@ public:
             OnPrepared(Prepare(files_));
             return;
         }
-        SetStatus(L"Comprimiendo la carpeta…", Tone::Normal);
+        SetStatus(T(L"Comprimiendo la carpeta…"), Tone::Normal);
         std::thread([hwnd = hwnd_, files = files_] {
             auto* p = new Prepared(Prepare(files));
             if (!PostMessageW(hwnd, WM_PREPARED, 0, (LPARAM)p)) {
@@ -176,9 +176,9 @@ private:
         y += 18 * s_ + 12 * s_;
 
         buttons_.clear();
-        float bh = 34 * s_, copyW = ButtonWidth(L"Copiar");
+        float bh = 34 * s_, copyW = ButtonWidth(T(L"Copiar"));
         urlRect_ = Snap(RectF(m, y, W - 2 * m - copyW - 8 * s_, bh));
-        buttons_.push_back({BTN_COPY, L"Copiar", Snap(RectF(W - m - copyW, y, copyW, bh)), false});
+        buttons_.push_back({BTN_COPY, T(L"Copiar"), Snap(RectF(W - m - copyW, y, copyW, bh)), false});
         y += bh + 10 * s_;
         netRect_ = Snap(RectF(m + 4 * s_, y, W - 2 * m - 8 * s_, 18 * s_));
         y += 18 * s_ + 6 * s_;
@@ -186,13 +186,13 @@ private:
         y += 36 * s_ + 14 * s_;
 
         float x = m;
-        for (auto [id, label] : {std::pair{BTN_BLUETOOTH, L"Bluetooth…"}, std::pair{BTN_SHARE, L"Compartir…"}}) {
+        for (auto [id, label] : {std::pair{BTN_BLUETOOTH, L"Bluetooth…"}, std::pair{BTN_SHARE, T(L"Compartir…")}}) {
             float w = ButtonWidth(label);
             buttons_.push_back({id, label, Snap(RectF(x, y, w, bh)), false});
             x += w + 8 * s_;
         }
-        float stopW = ButtonWidth(L"Detener");
-        buttons_.push_back({BTN_STOP, L"Detener", Snap(RectF(W - m - stopW, y, stopW, bh)), true});
+        float stopW = ButtonWidth(T(L"Detener"));
+        buttons_.push_back({BTN_STOP, T(L"Detener"), Snap(RectF(W - m - stopW, y, stopW, bh)), true});
         y += bh + m;
         clientH_ = std::round(y);
     }
@@ -226,7 +226,7 @@ private:
             std::error_code ec;
             if (fs::is_regular_file(f, ec)) total += fs::file_size(f, ec);
         }
-        std::wstring what = list.size() == 1 ? list[0].filename().wstring() : std::to_wstring(list.size()) + L" archivos";
+        std::wstring what = list.size() == 1 ? list[0].filename().wstring() : std::to_wstring(list.size()) + T(L" archivos");
         return total ? what + L" · " + FormatSize(total) : what;
     }
 
@@ -238,11 +238,11 @@ private:
             gfx::DrawFitted(g, *icon_, RectF(m, m, std::round(40 * s_), std::round(40 * s_)));
             tx += std::round(40 * s_) + 12 * s_;
         }
-        Text(L"Enviar a otro dispositivo", FontKind::Title, kInk, RectF(tx, m - 2 * s_, W - m - tx, 26 * s_));
+        Text(T(L"Enviar a otro dispositivo"), FontKind::Title, kInk, RectF(tx, m - 2 * s_, W - m - tx, 26 * s_));
         Text(Summary(), FontKind::Small, kMuted, RectF(tx, m + 24 * s_, W - m - tx, 18 * s_));
 
         DrawQr(g);
-        Text(qr_ ? L"Escanéalo con la cámara del otro dispositivo" : L"", FontKind::Small, kMuted, hintRect_,
+        Text(qr_ ? T(L"Escanéalo con la cámara del otro dispositivo") : L"", FontKind::Small, kMuted, hintRect_,
              DWRITE_TEXT_ALIGNMENT_CENTER);
 
         // Link: click to copy.
@@ -255,13 +255,13 @@ private:
             g.FillPath(&tint, &p);
         }
         RectF urlText(urlRect_.X + 10 * s_, urlRect_.Y, urlRect_.Width - 20 * s_, urlRect_.Height);
-        if (url_.empty()) Text(server_ ? L"Sin enlace" : L"…", FontKind::Body, kMuted, urlText, DWRITE_TEXT_ALIGNMENT_CENTER);
+        if (url_.empty()) Text(server_ ? T(L"Sin enlace") : L"…", FontKind::Body, kMuted, urlText, DWRITE_TEXT_ALIGNMENT_CENTER);
         else Text(url_, FontKind::Mono, kAccentInk, urlText, DWRITE_TEXT_ALIGNMENT_CENTER);
 
         if (!addrs_.empty()) {
             const LanAddress& a = addrs_[addrIndex_];
-            std::wstring net = L"Red: " + a.adapter + L" · " + a.ip;
-            if (addrs_.size() > 1) net += L"   ·   Cambiar de red";
+            std::wstring net = T(L"Red: ") + a.adapter + L" · " + a.ip;
+            if (addrs_.size() > 1) net += T(L"   ·   Cambiar de red");
             Text(net, FontKind::Small, hover_ == HIT_NETWORK && addrs_.size() > 1 ? kAccentInk : kMuted, netRect_);
         }
         Color tone = tone_ == Tone::Good ? kGood : tone_ == Tone::Bad ? kBad : kLabel;
@@ -274,8 +274,8 @@ private:
         Shadow(g, qrCard_, 16 * s_, s_);
         FillGlass(g, qrCard_, 16 * s_, 255, 255, 255, s_, 40);
         if (!qr_) {
-            std::wstring text = !server_ ? (prepared_.error.empty() ? L"Preparando…" : L"No disponible")
-                                         : L"Conéctate a una red Wi-Fi";
+            std::wstring text = !server_ ? (prepared_.error.empty() ? T(L"Preparando…") : T(L"No disponible"))
+                                         : T(L"Conéctate a una red Wi-Fi");
             Text(text, FontKind::Body, kMuted, qrCard_, DWRITE_TEXT_ALIGNMENT_CENTER);
             return;
         }
@@ -376,26 +376,26 @@ private:
         if (!server_ || GetTickCount64() < messageUntil_) return;
         auto st = server_->GetStats();
         if (addrs_.empty()) {
-            SetStatus(L"El PC no está conectado a ninguna red. Conéctalo a la misma Wi-Fi que el otro dispositivo.",
+            SetStatus(T(L"El PC no está conectado a ninguna red. Conéctalo a la misma Wi-Fi que el otro dispositivo."),
                       Tone::Bad);
         } else if (st.active > 0) {
             int pct = st.total ? int(st.sent * 100 / st.total) : 0;
-            SetStatus(L"Enviando… " + std::to_wstring(pct) + L" % · " + FormatSize(st.sent) + L" de " +
-                          FormatSize(st.total) + (st.active > 1 ? L" (" + std::to_wstring(st.active) + L" descargas)" : L""),
+            SetStatus(T(L"Enviando… ") + std::to_wstring(pct) + L" % · " + FormatSize(st.sent) + T(L" de ") +
+                          FormatSize(st.total) + (st.active > 1 ? L" (" + std::to_wstring(st.active) + T(L" descargas)") : L""),
                       Tone::Normal);
         } else if (st.completed > 0) {
             SetStatus(L"✓ " + std::to_wstring(st.completed) +
-                          (st.completed == 1 ? L" descarga completada" : L" descargas completadas") +
-                          L". Sigue disponible hasta que pulses Detener.",
+                          (st.completed == 1 ? T(L" descarga completada") : T(L" descargas completadas")) +
+                          T(L". Sigue disponible hasta que pulses Detener."),
                       Tone::Good);
         } else if (!st.lastClient.empty()) {
-            SetStatus(L"✓ Conectado desde " + st.lastClient, Tone::Good);
+            SetStatus(T(L"✓ Conectado desde ") + st.lastClient, Tone::Good);
         } else if (GetTickCount64() - started_ > 30000) {
-            SetStatus(L"¿No carga? Los dos dispositivos deben estar en la misma red y el Firewall de Windows debe "
-                      L"permitir FileTools.",
+            SetStatus(T(L"¿No carga? Los dos dispositivos deben estar en la misma red y el Firewall de Windows debe "
+                      L"permitir FileTools."),
                       Tone::Normal);
         } else {
-            SetStatus(L"Abre el enlace en un dispositivo conectado a la misma red (Wi-Fi o cable).", Tone::Normal);
+            SetStatus(T(L"Abre el enlace en un dispositivo conectado a la misma red (Wi-Fi o cable)."), Tone::Normal);
         }
     }
 
@@ -422,13 +422,13 @@ private:
                 UpdateUrl();
                 break;
             case BTN_BLUETOOTH:
-                if (SendViaBluetooth(prepared_.files)) Flash(L"Elige el dispositivo Bluetooth en el asistente", Tone::Normal);
-                else Flash(L"Este PC no tiene Bluetooth o está desactivado", Tone::Bad);
+                if (SendViaBluetooth(prepared_.files)) Flash(T(L"Elige el dispositivo Bluetooth en el asistente"), Tone::Normal);
+                else Flash(T(L"Este PC no tiene Bluetooth o está desactivado"), Tone::Bad);
                 break;
             case BTN_SHARE:
                 if (ShareFiles(hwnd_, prepared_.files))
-                    Flash(L"Elige «Uso compartido cercano» para enviarlo por Wi-Fi o Bluetooth a otro PC", Tone::Normal);
-                else Flash(L"No se pudo abrir el panel Compartir", Tone::Bad);
+                    Flash(T(L"Elige «Uso compartido cercano» para enviarlo por Wi-Fi o Bluetooth a otro PC"), Tone::Normal);
+                else Flash(T(L"No se pudo abrir el panel Compartir"), Tone::Bad);
                 break;
             case BTN_STOP: PostMessageW(hwnd_, WM_CLOSE, 0, 0); break;
         }
@@ -436,8 +436,8 @@ private:
 
     void CopyLink() {
         if (url_.empty()) return;
-        if (CopyTextToClipboard(hwnd_, url_)) Flash(L"✓ Enlace copiado", Tone::Good);
-        else Flash(L"No se pudo acceder al portapapeles", Tone::Bad);
+        if (CopyTextToClipboard(hwnd_, url_)) Flash(T(L"✓ Enlace copiado"), Tone::Good);
+        else Flash(T(L"No se pudo acceder al portapapeles"), Tone::Bad);
     }
 
     // --- window procedure ------------------------------------------------------------

@@ -98,7 +98,7 @@ std::string RandomToken() {
     static const char alphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
     uint8_t bytes[8];
     if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG)))
-        Fail(L"No se pudo generar el enlace");
+        Fail(T(L"No se pudo generar el enlace"));
     std::string t;
     for (uint8_t b : bytes) t += alphabet[b % (sizeof(alphabet) - 1)];
     return t;
@@ -178,14 +178,14 @@ struct FileServer::Client {
 };
 
 FileServer::FileServer(std::vector<fs::path> files) : files_(std::move(files)) {
-    if (files_.empty()) Fail(L"No hay archivos que enviar");
+    if (files_.empty()) Fail(T(L"No hay archivos que enviar"));
     WSADATA wsa;
-    if (WSAStartup(MAKEWORD(2, 2), &wsa)) Fail(L"No se pudo iniciar la red");
+    if (WSAStartup(MAKEWORD(2, 2), &wsa)) Fail(T(L"No se pudo iniciar la red"));
     token_ = RandomToken();
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) {
         WSACleanup();
-        Fail(L"No se pudo crear el servidor");
+        Fail(T(L"No se pudo crear el servidor"));
     }
     BOOL exclusive = TRUE;
     setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof(exclusive));
@@ -206,7 +206,7 @@ FileServer::FileServer(std::vector<fs::path> files) : files_(std::move(files)) {
     if (!bound || listen(s, SOMAXCONN) != 0 || getsockname(s, reinterpret_cast<sockaddr*>(&local), &localLen) != 0) {
         closesocket(s);
         WSACleanup();
-        Fail(L"No se pudo abrir un puerto para el servidor");
+        Fail(T(L"No se pudo abrir un puerto para el servidor"));
     }
     port_ = ntohs(local.sin_port);
     listen_ = s;
@@ -304,7 +304,7 @@ void FileServer::Serve(Client* c, std::wstring peer) {
     std::string method = line.substr(0, sp1), target = line.substr(sp1 + 1, sp2 - sp1 - 1);
     bool head = method == "HEAD";
     if (method != "GET" && !head) {
-        SendAll(s, StatusPage(405, "Method Not Allowed", "Método no admitido."), stopping_);
+        SendAll(s, StatusPage(405, "Method Not Allowed", WideToUtf8(T(L"Método no admitido."))), stopping_);
         return;
     }
     std::string range;
@@ -333,7 +333,7 @@ void FileServer::Serve(Client* c, std::wstring peer) {
         return;
     }
     if (path.rfind(prefix, 0) != 0) {
-        SendAll(s, StatusPage(404, "Not Found", "Este enlace no es válido o ya no se está compartiendo."), stopping_);
+        SendAll(s, StatusPage(404, "Not Found", WideToUtf8(T(L"Este enlace no es válido o ya no se está compartiendo."))), stopping_);
         return;
     }
     std::string rest = path.substr(prefix.size());
@@ -352,7 +352,7 @@ void FileServer::Serve(Client* c, std::wstring peer) {
     } catch (...) {
     }
     if (index >= files_.size()) {
-        SendAll(s, StatusPage(404, "Not Found", "Archivo no encontrado."), stopping_);
+        SendAll(s, StatusPage(404, "Not Found", WideToUtf8(T(L"Archivo no encontrado."))), stopping_);
         return;
     }
     {
@@ -377,12 +377,12 @@ void FileServer::SendPage(uintptr_t sock, bool head) {
             items += "<img src='" + href + "?view' alt='' loading=lazy>";
         items += "<div class=meta><span class=name>" + HtmlEscape(name) + "</span><span class=size>" +
                  HtmlEscape(WideToUtf8(ec ? L"—" : FormatSize(size))) + "</span></div><a class=btn href='" + href +
-                 "' download>Descargar</a></li>";
+                 "' download>" + WideToUtf8(T(L"Descargar")) + "</a></li>";
     }
     std::string title = files_.size() == 1 ? WideToUtf8(files_[0].filename().wstring())
-                                           : std::to_string(files_.size()) + " archivos";
+                                           : std::to_string(files_.size()) + WideToUtf8(T(L" archivos"));
     std::string body =
-        "<!doctype html><html lang=es><meta charset=utf-8>"
+        std::string("<!doctype html><html lang=") + std::string(EnglishUi() ? "en" : "es") + "><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1'>"
         "<title>" + HtmlEscape(title) + " · FileTools</title><style>"
         ":root{color-scheme:light dark;--bg:#f3f5f9;--card:#fff;--ink:#16181e;--muted:#60646f;--accent:#0067d6}"
@@ -399,9 +399,9 @@ void FileServer::SendPage(uintptr_t sock, bool head) {
         ".btn{background:var(--accent);color:#fff;text-decoration:none;padding:10px 18px;border-radius:999px;"
         "font-weight:600;white-space:nowrap}footer{color:var(--muted);font-size:13px;text-align:center;margin-top:20px}"
         "</style><main><h1>" + HtmlEscape(title) + "</h1><p class=sub>" +
-        HtmlEscape(std::to_string(files_.size()) + (files_.size() == 1 ? " archivo · " : " archivos · ") +
+        HtmlEscape(std::to_string(files_.size()) + WideToUtf8(files_.size() == 1 ? T(L" archivo · ") : T(L" archivos · ")) +
                    WideToUtf8(FormatSize(totalSize))) +
-        "</p><ul>" + items + "</ul><footer>Compartido desde FileTools</footer></main></html>";
+        "</p><ul>" + items + "</ul><footer>" + WideToUtf8(T(L"Compartido desde FileTools")) + "</footer></main></html>";
     std::string header = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " +
                          std::to_string(body.size()) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
     if (SendAll(s, header, stopping_) && !head) SendAll(s, body, stopping_);
@@ -413,7 +413,7 @@ void FileServer::SendFile(uintptr_t sock, size_t index, const std::string& range
     HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
-        SendAll(s, StatusPage(404, "Not Found", "El archivo ya no existe en el ordenador."), stopping_);
+        SendAll(s, StatusPage(404, "Not Found", WideToUtf8(T(L"El archivo ya no existe en el ordenador."))), stopping_);
         return;
     }
     LARGE_INTEGER li{};

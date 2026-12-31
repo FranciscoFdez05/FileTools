@@ -268,7 +268,7 @@ QrCode EncodeQr(std::string_view text) {
         int countBits = ver <= 9 ? 8 : 16;
         if (4 + countBits + text.size() * 8 <= size_t(DataCodewords(ver)) * 8) break;
     }
-    if (ver > kMaxVersion) Fail(L"El enlace es demasiado largo para un código QR");
+    if (ver > kMaxVersion) Fail(T(L"El enlace es demasiado largo para un código QR"));
 
     std::vector<bool> bits;
     auto append = [&](uint32_t value, int count) {

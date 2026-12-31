@@ -216,9 +216,9 @@ private:
                 gfx::DrawCentered(g, std::to_wstring(files_.size()), f, white, badge);
             }
         }
-        std::wstring name = files_.empty() ? L"Suelta archivos"
+        std::wstring name = files_.empty() ? T(L"Suelta archivos")
                                            : (files_.size() == 1 ? files_[0].filename().wstring()
-                                                                 : std::to_wstring(files_.size()) + L" archivos");
+                                                                 : std::to_wstring(files_.size()) + T(L" archivos"));
         Font nameFont(gfx::TextFamily(), 11.5f * s_, FontStyleBold, UnitPixel);
         float tw = std::min(gfx::TextWidth(g, name, nameFont) + 16 * s_, card.Width - 12 * s_);
         RectF tag(W_ / 2.0f - tw / 2, card.Y + card.Height - 34 * s_, tw, 22 * s_);

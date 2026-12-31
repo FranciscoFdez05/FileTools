@@ -304,38 +304,75 @@ std::vector<fs::path> ExplorerSelection() {
     return fallback;
 }
 
-// DoDragDrop gives the mouse capture to OLE's hidden CLIPBRDWNDCLASS window in the source's thread.
-static bool ThreadHasOleCapture(HWND hwnd) {
-    DWORD thread = hwnd ? GetWindowThreadProcessId(hwnd, nullptr) : 0;
-    GUITHREADINFO info{sizeof(info)};
-    if (!thread || !GetGUIThreadInfo(thread, &info) || !info.hwndCapture) return false;
-    wchar_t cls[64] = {};
-    GetClassNameW(info.hwndCapture, cls, 64);
-    return !wcscmp(cls, L"CLIPBRDWNDCLASS");
+// DoDragDrop gives the mouse capture to OLE's hidden CLIPBRDWNDCLASS window in the source's thread. Looking
+// at every such window finds the drag even if the source isn't in the foreground or has been covered.
+bool OleDragInProgress() {
+    for (HWND parent : {HWND(HWND_MESSAGE), HWND(nullptr)}) {
+        for (HWND w = nullptr; (w = FindWindowExW(parent, w, L"CLIPBRDWNDCLASS", nullptr)) != nullptr;) {
+            GUITHREADINFO info{sizeof(info)};
+            if (GetGUIThreadInfo(GetWindowThreadProcessId(w, nullptr), &info) && info.hwndCapture == w) return true;
+        }
+    }
+    return false;
 }
 
-bool OleDragInProgress(POINT downPt) {
-    // The source is usually the foreground window; the one under the press covers sources that don't activate.
-    return ThreadHasOleCapture(GetForegroundWindow()) || ThreadHasOleCapture(WindowFromPoint(downPt));
+static bool CoversItsMonitor(HWND hwnd) {
+    // A maximized window also covers it when the taskbar is hidden or on another monitor.
+    if (IsZoomed(hwnd) && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) return false;
+    RECT rc;
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetWindowRect(hwnd, &rc) || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL), &mi))
+        return false;
+    return rc.left <= mi.rcMonitor.left && rc.top <= mi.rcMonitor.top && rc.right >= mi.rcMonitor.right &&
+           rc.bottom >= mi.rcMonitor.bottom;
 }
 
-bool FullscreenAppActive() {
+// Games keep the mouse inside their window, even when they aren't fullscreen.
+static bool CursorConfined() {
+    RECT clip;
+    if (!GetClipCursor(&clip)) return false;
+    return clip.right - clip.left < GetSystemMetrics(SM_CXVIRTUALSCREEN) ||
+           clip.bottom - clip.top < GetSystemMetrics(SM_CYVIRTUALSCREEN);
+}
+
+// Windows (Game Bar) records the programs it recognises as games here, with Type 1.
+static bool IsKnownGame(DWORD pid) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return false;
+    wchar_t exe[1024];
+    DWORD len = DWORD(std::size(exe));
+    bool ok = QueryFullProcessImageNameW(process, 0, exe, &len);
+    CloseHandle(process);
+    HKEY games;
+    if (!ok || RegOpenKeyExW(HKEY_CURRENT_USER, L"System\\GameConfigStore\\Children", 0, KEY_READ, &games)) return false;
+    bool found = false;
+    wchar_t name[256];
+    for (DWORD i = 0; !found; ++i) {
+        DWORD nameLen = DWORD(std::size(name));
+        if (RegEnumKeyExW(games, i, name, &nameLen, nullptr, nullptr, nullptr, nullptr)) break;
+        DWORD type = 0, size = sizeof(type);
+        if (RegGetValueW(games, name, L"Type", RRF_RT_REG_DWORD, nullptr, &type, &size) || type != 1) continue;
+        wchar_t path[1024];
+        size = sizeof(path);
+        found = !RegGetValueW(games, name, L"MatchedExeFullPath", RRF_RT_REG_SZ, nullptr, path, &size) &&
+                !_wcsicmp(path, exe);
+    }
+    RegCloseKey(games);
+    return found;
+}
+
+bool GameOrFullscreenActive() {
     QUERY_USER_NOTIFICATION_STATE state;
     if (SUCCEEDED(SHQueryUserNotificationState(&state)) &&
-        (state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_BUSY || state == QUNS_PRESENTATION_MODE))
+        (state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE))
         return true;
-    // Borderless games don't always set those states, so also check whether the window covers its monitor.
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;
     if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid == GetCurrentProcessId()) return false;
     wchar_t cls[64] = {};
     GetClassNameW(fg, cls, 64);
     if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW")) return false;  // the desktop covers it too
-    RECT rc;
-    MONITORINFO mi{sizeof(mi)};
-    if (!GetWindowRect(fg, &rc) || !GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONULL), &mi)) return false;
-    return rc.left <= mi.rcMonitor.left && rc.top <= mi.rcMonitor.top && rc.right >= mi.rcMonitor.right &&
-           rc.bottom >= mi.rcMonitor.bottom;
+    return CoversItsMonitor(fg) || CursorConfined() || IsKnownGame(pid);
 }
 
 bool PickFolder(HWND owner, fs::path& out) {
@@ -344,7 +381,7 @@ bool PickFolder(HWND owner, fs::path& out) {
     DWORD opts = 0;
     dlg->GetOptions(&opts);
     dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    dlg->SetTitle(L"Mover a…");
+    dlg->SetTitle(T(L"Mover a…"));
     if (FAILED(dlg->Show(owner))) return false;
     ComPtr<IShellItem> item;
     PWSTR path = nullptr;
@@ -361,8 +398,8 @@ bool PickProgram(HWND owner, fs::path& out) {
     dlg->GetOptions(&opts);
     // Keep shortcuts as they are: they carry the arguments and working folder the program needs.
     dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NODEREFERENCELINKS);
-    dlg->SetTitle(L"Añadir a la Lanzadera");
-    COMDLG_FILTERSPEC filter[] = {{L"Programas y accesos directos", L"*.exe;*.lnk"}};
+    dlg->SetTitle(T(L"Añadir a la Lanzadera"));
+    COMDLG_FILTERSPEC filter[] = {{T(L"Programas y accesos directos"), L"*.exe;*.lnk"}};
     dlg->SetFileTypes(1, filter);
     ComPtr<IShellItem> start;
     if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_CommonPrograms, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(&start))))
@@ -455,7 +492,7 @@ winrt::fire_and_forget OnDataRequested(DataRequestedEventArgs args) {
         }
     }
     request.Data().Properties().Title(files.size() == 1 ? winrt::hstring(files[0].filename().wstring())
-                                                        : winrt::hstring(std::to_wstring(files.size()) + L" archivos"));
+                                                        : winrt::hstring(std::to_wstring(files.size()) + T(L" archivos")));
     request.Data().SetStorageItems(winrt::single_threaded_vector(std::move(items)));
     deferral.Complete();
 }

@@ -1,197 +1,105 @@
 <p align="center">
-  <img src="docs/icon.png" alt="FileTools" width="128">
+	<a href="README.md"><img src="https://img.shields.io/badge/Espa%C3%B1ol-238636?style=for-the-badge" alt="Español (idioma actual)" /></a>
+	<a href="README.en.md"><img src="https://img.shields.io/badge/English-30363D?style=for-the-badge" alt="Read in English" /></a>
+</p>
+
+<p align="center">
+	<img src="docs/icon.png" alt="Logo de FileTools" width="140" />
 </p>
 
 <h1 align="center">FileTools</h1>
 
 <p align="center">
-  <a href="https://github.com/FranciscoFdez05/FileTools/releases/latest"><img src="https://img.shields.io/github/v/release/FranciscoFdez05/FileTools?label=versi%C3%B3n" alt="Última versión"></a>
-  <img src="https://img.shields.io/badge/C%2B%2B-20-00599C" alt="C++20">
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 | 11">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT"></a>
+	<a href="https://github.com/FranciscoFdez05/FileTools/releases/latest"><img src="https://img.shields.io/badge/versi%C3%B3n-1.4.0-3DDC97" alt="Versión 1.4.0" /></a>
+	<a href="https://github.com/FranciscoFdez05/FileTools/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/FranciscoFdez05/FileTools/build.yml?branch=main&label=CI&logo=github" alt="Estado de la compilación y las pruebas" /></a>
+	<a href="LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-blue" alt="Licencia MIT" /></a>
 </p>
 
-Convierte, edita y gestiona archivos arrastrándolos a una rueda de cristal. Aplicación nativa de Windows en C++20,
-todo en local y en un único `.exe`.
+<p align="center">
+	<img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Compatible con Windows 10 y 11" />
+	<img src="https://img.shields.io/badge/arquitectura-x64%20%7C%20x86%20%7C%20ARM64-6E7681" alt="Arquitecturas x64, x86 y ARM64" />
+	<img src="https://img.shields.io/badge/C%2B%2B-20-00599C" alt="Escrito en C++20" />
+</p>
+
+FileTools convierte, edita y gestiona archivos arrastrándolos a una rueda de cristal que aparece junto al cursor. Es una aplicación nativa de Windows para quien trabaja a diario con imágenes, PDF, documentos, audio o vídeo y no quiere abrir un programa distinto para cada tarea. Todo se procesa en el propio equipo, en un único `.exe`, con interfaz en español e inglés.
+
+> [!NOTE]
+> FileTools es un proyecto independiente. No es un producto oficial de Microsoft ni está respaldado por esa empresa.
 
 <p align="center">
-  <img src="docs/screenshots/wheel-convert.png" width="260" alt="Rueda de conversión">
-  <img src="docs/screenshots/wheel-tools.png" width="260" alt="Rueda de herramientas">
-  <img src="docs/screenshots/wheel-actions.png" width="260" alt="Rueda de acciones">
+	<img src="assets/preview.png" alt="Rueda de conversión de FileTools abierta sobre el editor de imágenes" width="840" />
 </p>
 
 ## ✨ Características ✨
 
-
-| Tipo | Convertir | Herramientas |
+| Tipo | Convertir a | Herramientas |
 |---|---|---|
-| **Imágenes** (JPG, PNG, WEBP, HEIC, TIFF, AVIF, BMP, GIF, ICO, SVG) | JPG, PNG, WEBP, HEIC, TIFF, AVIF, BMP, SVG (vectorizar), PDF, DOCX | Comprimir, limpiar metadatos, editar, anotar, fondo, quitar fondo, recortar, escalar, censurar datos sensibles (OCR), rotar, extraer texto (OCR) |
-| **PDF** | DOCX, JPG, PNG, TXT, MD (todas las páginas, 300 ppp) | Comprimir, dividir, unir (PDF + imágenes), rotar, censurar, extraer texto, limpiar metadatos |
+| **Imágenes** (JPG, PNG, WEBP, HEIC, TIFF, AVIF, BMP, GIF, ICO, SVG) | JPG, PNG, WEBP, HEIC, TIFF, AVIF, BMP, SVG (vectorizar), PDF, DOCX | Comprimir, limpiar metadatos, editar, anotar, fondo, quitar fondo, recortar, escalar, censurar, rotar, extraer texto (OCR) |
+| **PDF** | DOCX, JPG, PNG, TXT, MD | Comprimir, dividir, unir (PDF e imágenes), rotar, censurar, extraer texto, limpiar metadatos |
 | **Documentos** (TXT, MD, HTML, DOCX y cualquier archivo de texto) | DOCX, TXT, MD, HTML, PDF | Unir, contar palabras, hash, limpiar metadatos |
 | **Audio** | MP3, M4A, WAV, FLAC, OGG, OPUS, AIFF, WMA | Comprimir, normalizar, mono, quitar silencios, limpiar metadatos |
 | **Vídeo** | MP4, MOV, MKV, WEBM, AVI, WMV, GIF, MP3 | Comprimir, silenciar, extraer audio, GIF, rotar, fotograma, limpiar metadatos |
-| **Archivos** (ZIP, TAR, TAR.GZ, 7Z, RAR) y carpetas | ZIP, TAR, TAR.GZ | Extraer, hash, tamaño de carpeta |
-| **Cualquier otro archivo** | — | Hash, limpiar metadatos |
+| **Archivos comprimidos** (ZIP, TAR, TAR.GZ, 7Z, RAR) y carpetas | ZIP, TAR, TAR.GZ | Extraer, hash, tamaño de carpeta |
+| **Cualquier otro archivo** | ZIP, TAR, TAR.GZ | Hash, limpiar metadatos |
 
-**Enviar** (herramientas de cualquier archivo o carpeta): pasa archivos a un móvil u otro dispositivo con un
-enlace, un código QR, Bluetooth o Uso compartido cercano (ver abajo).
+- **Acciones** para cualquier archivo o carpeta: copiar, copiar la ruta, mover, ZIP, abrir una terminal, flotar, compartir, abrir con, info y hash. **Flotar** deja una tarjeta en pantalla para arrastrar los archivos más tarde.
+- **PDF sin perder calidad:** unir, dividir, rotar y limpiar copian las páginas tal cual, y el texto sigue siendo texto.
+- **Censurar con revisión:** el OCR marca correos, teléfonos, números, IBAN y enlaces; tú quitas o añades zonas antes de guardar la copia.
+- **Enviar a otro dispositivo** de la misma red con un enlace o un código QR, o por Bluetooth y Uso compartido cercano.
+- **Editor de imágenes** con ajustes, anotaciones, recorte, cambio de tamaño y eliminación del fondo.
+- **Lanzadera** (Ctrl+Mayús): capturas de pantalla y hasta siete programas propios, sin necesidad de archivos.
+- **Hash y metadatos** en una ventana donde comprobar un hash, buscar etiquetas y crear una copia limpia.
+- **Progreso en la rueda:** porcentaje, cancelación con un clic y los 10 últimos resultados en el menú de la bandeja.
+- **Línea de comandos** para ejecutar las mismas conversiones sin interfaz.
 
-**Acciones** (cualquier archivo o carpeta): copiar, copiar ruta, mover, ZIP, abrir terminal, flotar (tarjeta para
-dejar archivos y arrastrarlos más tarde), compartir, abrir con, **info** (metadatos) y **hash**.
+## 🖥 Requisitos
 
-### Hash y metadatos
-
-**Hash** e **Info** abren una ventana con los resultados en vez de copiarlos sin más:
-
-- **Hash:** MD5, SHA-1, SHA-256 y SHA-512 de cada archivo (en una carpeta, de todos los archivos que contiene).
-  Pega un hash en la caja de arriba para comprobar si coincide.
-- **Info:** datos del archivo (tamaño, fechas, atributos y de dónde se descargó), las propiedades de Windows y,
-  si está instalado [ExifTool](https://exiftool.org), todas sus etiquetas (EXIF, GPS, XMP, IPTC, QuickTime,
-  ID3, PDF…). Se puede buscar y el botón **Quitar metadatos** crea una copia limpia.
-  Si ExifTool no está en el PATH, el botón **Conectar ExifTool…** permite elegir `exiftool.exe`; la ruta se
-  guarda y se usa a partir de entonces.
-
-En ambas: doble clic en una fila copia su valor, **Copiar** copia las filas seleccionadas y **Copiar todo** la tabla.
-
-**Limpiar** (rueda de herramientas) guarda `nombre sin metadatos.ext`; el original no se toca:
-
-| Tipo | Cómo |
-|---|---|
-| JPG y PNG | Sin recomprimir; conserva el perfil de color y la orientación |
-| Otras imágenes | Con ExifTool si está instalado; si no, se recodifican |
-| Audio y vídeo | ffmpeg copia las pistas sin recodificar y descarta etiquetas, capítulos y GPS |
-| DOCX, XLSX, PPTX, ODT… | Se vacían las propiedades del documento (autor, empresa, fechas, plantilla…) |
-| PDF | Se reconstruyen las páginas (ver limitaciones) |
-| Resto | ExifTool, para los formatos que sabe escribir |
-
-La copia tampoco conserva el origen de descarga que Windows guarda junto a los archivos bajados de Internet.
-
-### Enviar a otro dispositivo
-
-**Enviar** abre una ventana que comparte los archivos mientras está abierta:
-
-- **Enlace y QR (Wi-Fi o cable):** FileTools levanta un pequeño servidor web en el PC y muestra su dirección
-  (`http://192.168.1.34:8765/k3j9xq2a/`) y un código QR. Escanéalo con la cámara del móvil o abre el enlace en
-  cualquier navegador de un dispositivo **conectado a la misma red**: verás una página con cada archivo, su tamaño,
-  una vista previa de las imágenes y un botón **Descargar**. El enlace lleva una clave aleatoria, así que nadie más
-  de la red puede adivinarlo, y deja de funcionar al pulsar **Detener** o cerrar la ventana. Las carpetas se
-  envían como ZIP. Si el PC tiene varias redes (Wi-Fi, cable, VPN…), **Cambiar de red** elige la dirección.
-  La ventana indica cuándo se conecta un dispositivo y el progreso de cada descarga.
-- **Bluetooth…** abre el asistente de transferencia Bluetooth de Windows con los archivos ya elegidos.
-- **Compartir…** abre el panel Compartir de Windows, con **Uso compartido cercano** para enviarlo por Wi-Fi o
-  Bluetooth a otro PC con Windows.
-
-La primera vez Windows puede preguntar si permite a FileTools acceder a la red: acepta en **redes privadas**. Si el
-otro dispositivo no carga la página, comprueba que ambos están en la misma red y que la red del PC está marcada
-como privada.
-
-### Quitar fondo y vectorizar
-
-- **Sin fondo** (herramientas de imagen) abre el editor en la pestaña **Fondo**, que recorta el sujeto principal
-  con vista previa en vivo. **Umbral** decide cuánto de lo dudoso se quita (súbelo para quitar más fondo, bájalo para
-  conservar más del sujeto) y **Borde suave** va de un corte nítido a un contorno difuminado; los valores se recuerdan.
-  Guarda `nombre sin fondo.png` con transparencia, y se puede combinar con los ajustes, anotaciones y el recorte.
-  Usa el modelo de segmentación [U²-Net](https://github.com/xuebinqin/U-2-Net) (versión ligera `u2netp`,
-  incrustado en el ejecutable) con Windows ML, en local, y refina el borde con la imagen a resolución completa para
-  conservar detalles como el pelo. Tarda menos de un segundo. Funciona mejor con un sujeto claro (personas,
-  animales, objetos); en escenas muy cargadas puede dejar restos del fondo.
-- **SVG** (convertir imagen) vectoriza la imagen: reduce los colores a una paleta (hasta 16), traza el contorno
-  de cada zona y lo convierte en líneas y curvas. Ideal para logos, iconos, dibujos y capturas; las fotos quedan
-  con aspecto de póster. La transparencia se conserva.
-
-### Lanzadera: capturas de pantalla y programas
-
-**Ctrl+Mayús** (pulsar y soltar las dos teclas, sin otra entre medias) abre la **Lanzadera**, una rueda que no
-necesita archivos. Ctrl+Mayús sigue funcionando en otros atajos (Ctrl+Mayús+T, Ctrl+Mayús+clic…):
-solo abre la rueda si se sueltan sin pulsar nada más, no durante un arrastre ni con un juego, vídeo o
-presentación a pantalla completa en primer plano. Si Windows usa Ctrl+Mayús para
-cambiar la distribución del teclado, ocurrirán las dos cosas.
-
-- **Región:** congela la pantalla (todos los monitores) y arrastras para elegir la zona; un clic sin arrastrar
-  elige la ventana que hay debajo.
-- **Ventana:** empieza con la ventana que hay bajo el cursor ya seleccionada.
-- **Pantalla:** empieza con el monitor completo seleccionado.
-
-Antes de confirmar puedes ajustar la selección: los tiradores de esquinas y lados la agrandan o reducen por
-cualquier lado, arrastrar por dentro la mueve y las flechas la desplazan 1 px (10 con Mayús; con Ctrl mueven el
-borde derecho o inferior). Encima se ven las dimensiones en píxeles y debajo una barra con:
-
-- **Copiar** (Ctrl+C): al portapapeles.
-- **Guardar** (Ctrl+S): PNG `Captura AAAA-MM-DD HH.MM.SS.png` en la carpeta de capturas de Windows
-  (`Imágenes\Capturas de pantalla`), o en Descargas o el Escritorio si así está en los ajustes.
-- **Editar** (Ctrl+E): lo guarda y lo abre en el editor de imágenes para anotarlo.
-- **Intro** o doble clic dentro copia y guarda a la vez. **Esc** o clic derecho cancela.
-
-**Añadir** pone en la rueda un programa (`.exe` o acceso directo; el diálogo se abre en la carpeta de programas
-del menú Inicio), hasta siete. Al elegirlo se abre. Con clic derecho sobre un programa se puede quitar o abrir su
-ubicación.
-
-### Editor de imágenes
-
-Las herramientas **Editar**, **Anotar**, **Recortar**, **Escalar** y **Sin fondo** abren un editor integrado:
-
-- **Ajustes:** brillo, contraste, saturación, temperatura, nitidez, rotar y voltear.
-- **Anotar:** lápiz, resaltador, flecha, rectángulo, elipse y texto, con colores y grosor.
-- **Recortar:** libre o con proporción fija (original, 1:1, 4:3, 16:9, 9:16) y detección automática de bordes.
-- **Fondo:** quita el fondo con umbral y suavizado de borde ajustables.
-- **Tamaño:** agranda o reduce la imagen a mano arrastrando los tiradores del marco: las esquinas escalan
-  manteniendo la proporción y los lados estiran o encogen solo el ancho o el alto. Una línea discontinua marca el
-  tamaño original. También hay un deslizador (10 % a 400 %) y porcentajes fijos (25, 50, 75, 150, 200 y 400 %), y
-  se muestra el tamaño final en píxeles. Si hay recorte, se escala la zona recortada; el resultado no puede pasar
-  de 16384 px de lado. Si solo se escala, la copia se guarda como `nombre escalado.ext`.
-
-Guarda una copia (`nombre editado.ext`) a resolución completa; el original no se modifica.
-
-## 🖥️ Requisitos
-
-
-- Windows 10 (1809) o Windows 11, x64.
-
-Componentes opcionales:
+**Para usarlo:** Windows 10 (1809) o Windows 11, en procesadores x64, x86 o ARM64. Lo demás es opcional; si falta un componente, FileTools indica qué instalar.
 
 | Para | Necesitas |
 |---|---|
 | Audio y vídeo | [ffmpeg](https://ffmpeg.org): `winget install Gyan.FFmpeg`, o `ffmpeg.exe` junto a `FileTools.exe` |
-| HEIC | "Extensiones de imagen HEIF" y "Extensiones de vídeo HEVC" de Microsoft Store |
-| Quitar fondo | Windows 10 2004 o superior (Windows ML viene con el sistema) |
-| OCR (texto, censurar, PDF → texto) | Un idioma de Windows con reconocimiento óptico de caracteres (viene con el idioma de la interfaz) |
+| HEIC | «Extensiones de imagen HEIF» y «Extensiones de vídeo HEVC» de Microsoft Store |
+| Quitar fondo | Windows 10 2004 o superior |
+| OCR (extraer texto, censurar, PDF escaneados) | Un idioma de Windows con reconocimiento óptico de caracteres; suele venir con el de la interfaz |
 | Todos los metadatos y limpiar más formatos | [ExifTool](https://exiftool.org): `winget install OliverBetz.ExifTool`, o `exiftool.exe` junto a `FileTools.exe` |
 
-Las conversiones que no tengan su componente disponible muestran un mensaje explicando qué instalar.
+**Para compilarlo:**
 
-Para compilar: Visual Studio 2022 o 2026 con **Desarrollo para el escritorio con C++** (incluye CMake, el SDK de
-Windows y vcpkg).
+- Visual Studio 2022 o 2026 con la carga de trabajo **Desarrollo para el escritorio con C++**, que incluye el SDK de Windows y vcpkg.
+- CMake 3.21 o superior. Suele venir con esa carga de trabajo; si no, `winget install Kitware.CMake`.
+- Python 3.9 o superior, solo para las pruebas.
 
-## 📦Guía de instalación⚙️
+## 📦 Guía de instalación ⚙
 
+Entra en la [última versión](https://github.com/FranciscoFdez05/FileTools/releases/latest) y descarga el archivo de tu procesador. Casi todos los PC son x64.
 
-Descarga `FileTools-win-x64.zip` desde [Releases](../../releases), descomprímelo y ejecuta `FileTools.exe`.
-Las novedades de cada versión están en [CHANGELOG.md](CHANGELOG.md).
+| Procesador | Instalador | Portable |
+|---|---|---|
+| Intel o AMD de 64 bits | `x64-setup` | `x64-portable` |
+| ARM de 64 bits (Snapdragon) | `arm64-setup` | `arm64-portable` |
+| Windows de 32 bits | `x86-setup` | `x86-portable` |
+
+- **Instalador:** no pide permisos de administrador y crea el acceso en el menú Inicio. Para actualizar, ejecuta el de la versión nueva; los ajustes se conservan.
+- **Portable:** un único `.exe` que funciona sin instalar nada. Guárdalo en una carpeta fija y ábrelo.
+
+FileTools se queda en la bandeja del sistema, junto al reloj. Los archivos no llevan firma digital y Windows SmartScreen puede mostrar una advertencia; `SHA256SUMS`, en la misma página, permite comprobar que son los originales.
 
 ### Compilar desde el código
 
 ```powershell
+git clone https://github.com/FranciscoFdez05/FileTools.git
+cd FileTools
 .\build.ps1
 ```
 
-El script localiza Visual Studio y su vcpkg, instala las dependencias de [vcpkg.json](vcpkg.json)
-(libwebp, libavif y lunasvg, enlazadas estáticamente) y deja el ejecutable en `build\Release\FileTools.exe`.
-Para usar otro vcpkg, define `VCPKG_ROOT`.
+El script localiza Visual Studio, CMake y vcpkg, descarga y compila las dependencias y deja el programa en `build\Release\FileTools.exe`. Las demás opciones están en la [documentación](DOCUMENTACION.md#compilación).
 
-A mano:
+## 📋 Guía de uso 🕹
 
-```powershell
-cmake -S . -B build -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"
-cmake --build build --config Release
-```
+### Primeros pasos
 
-Cada push a `main` se compila en GitHub Actions; al publicar un tag `v*` se crea una release con el ejecutable.
-
-## 📋Guía de uso 🕹️
-
-
-1. Ejecuta `FileTools.exe`: queda en la bandeja del sistema.
-2. Empieza a arrastrar uno o varios archivos y, **sin soltar**, pulsa una tecla:
+1. Empieza a arrastrar uno o varios archivos y, **sin soltar**, pulsa una tecla:
 
    | Tecla | Rueda |
    |---|---|
@@ -199,107 +107,125 @@ Cada push a `main` se compila en GitHub Actions; al publicar un tag `v*` se crea
    | **Ctrl** | Herramientas |
    | **Alt** | Acciones |
 
-3. Suelta sobre una opción. El resultado aparece en el centro de la rueda: **arrástralo** a donde quieras, haz
-   **clic** para verlo en el Explorador o suéltalo sobre otra opción para encadenar operaciones.
+2. Suelta los archivos sobre una opción. Puedes pulsar otra tecla durante el arrastre para cambiar de rueda.
+3. El resultado aparece en el centro: **arrástralo** a donde quieras, haz **clic** para verlo en el Explorador o suéltalo sobre otra opción para encadenar operaciones.
 
-Durante el arrastre puedes pulsar otra tecla para cambiar de rueda. La rueda solo aparece cuando lo que se arrastra
-son archivos: mantener el botón pulsado y mover el ratón en un juego, al dibujar o al seleccionar texto no la abre. Con archivos seleccionados en el Explorador,
-**Ctrl+Alt+Espacio** abre la rueda con el teclado (flechas, Intro, Tab, Esc). **Ctrl+Mayús** abre la Lanzadera
-(capturas de pantalla y programas, ver arriba). Los atajos se pueden cambiar en los ajustes.
+Las conversiones y las herramientas guardan siempre una copia, por ejemplo `foto comprimido.jpg`, y no modifican el original. Para cancelar una tarea en curso, haz clic en el centro de la rueda o usa el menú de la bandeja.
+
+### Atajos
+
+| Atajo | Qué hace |
+|---|---|
+| **Ctrl+Alt+Espacio** | Abre la rueda con los archivos seleccionados en el Explorador. Se maneja con flechas, Intro, Tab y Esc |
+| **Ctrl+Mayús**, pulsar y soltar | Abre la Lanzadera |
+| **Ctrl+Alt+S** | Abre los ajustes |
+
+La Lanzadera y Ctrl+Alt+Espacio no hacen nada con un juego, vídeo o presentación a pantalla completa en primer plano, ni con un juego en ventana. Si Windows usa Ctrl+Mayús para cambiar la distribución del teclado, ocurrirán las dos cosas.
+
+### Capturas de pantalla
+
+En la Lanzadera, **Región** permite arrastrar una zona o elegir una ventana con un clic; **Ventana** y **Pantalla** empiezan con esa selección hecha. Antes de confirmar puedes ajustarla con los tiradores, moverla o usar las flechas. Después:
+
+| Acción | Atajo |
+|---|---|
+| Copiar al portapapeles | **Ctrl+C** |
+| Guardar como PNG en la carpeta de capturas de Windows | **Ctrl+S** |
+| Guardar y abrir en el editor | **Ctrl+E** |
+| Copiar y guardar a la vez | **Intro** o doble clic |
+| Cancelar | **Esc** o clic derecho |
+
+**Añadir** pone un programa en la Lanzadera. Con clic derecho sobre él puedes quitarlo o abrir su ubicación.
+
+### Censurar
+
+<p align="center">
+	<img src="assets/redact.png" alt="Ventana Censurar con los datos sensibles de una factura de ejemplo ya marcados" width="640" />
+</p>
+
+Arrastra para tapar otra zona y haz clic en una para quitarla. En un PDF, las páginas de la copia se convierten en imagen a propósito, para que no quede texto debajo de las zonas negras. El OCR puede no encontrarlo todo: revisa el resultado antes de compartirlo.
+
+### Enviar a otro dispositivo
+
+Elige **Enviar** en la rueda de herramientas y escanea el código QR con la cámara del móvil, o abre el enlace en un navegador de un dispositivo **conectado a la misma red**. El enlace lleva una clave aleatoria y deja de funcionar al pulsar **Detener** o cerrar la ventana. Las carpetas se envían como ZIP.
 
 ### Ajustes
 
-**Ctrl+Alt+S**, un clic en el icono de la bandeja o volver a abrir `FileTools.exe` (también `FileTools.exe
---settings`) muestran la ventana de ajustes. Los cambios se guardan al momento:
+<p align="center">
+	<img src="assets/settings.png" alt="Ventana de ajustes de FileTools" width="640" />
+</p>
 
-- Dónde guardar los resultados: junto al original, Descargas o Escritorio.
-- Calidad al convertir a JPG, WEBP, AVIF y HEIC: 60 a 100 %. Por defecto **100 %**, que guarda WEBP y AVIF
-  sin pérdida (píxeles idénticos) y JPG y HEIC a calidad máxima (JPG sin submuestreo de color). La herramienta
-  **Comprimir** usa siempre su propia calidad, pensada para reducir tamaño.
-- Iniciar con Windows y avisar cuando termina una tarea en segundo plano (los errores se avisan siempre).
-- Estado de ffmpeg y ExifTool, con **Elegir…** para indicar dónde está `exiftool.exe`.
-- Los atajos de teclado (rueda, ajustes y Lanzadera): haz clic en uno y pulsa la nueva combinación, que debe
-  llevar Ctrl o Alt (Esc cancela). Si Windows u otra aplicación ya la usa, se mantiene la anterior.
-  **Restablecer** vuelve al atajo por defecto (Ctrl+Alt+Espacio, Ctrl+Alt+S y Ctrl+Mayús). Si la
-  Lanzadera pasa a otro atajo, Ctrl+Mayús deja de abrirla.
-- **Cerrar tarjetas flotantes** y **Salir de FileTools**.
+Se abren con **Ctrl+Alt+S**, con un clic en el icono de la bandeja o al volver a abrir `FileTools.exe`. Los cambios se guardan al momento.
 
-El clic derecho en el icono de la bandeja abre el menú rápido con las mismas opciones.
+| Ajuste | Por defecto | Opciones |
+|---|---|---|
+| Guardar resultados en | Junto al original | Junto al original, Descargas o Escritorio |
+| Calidad al convertir (JPG, WEBP, AVIF, HEIC) | 100 % | 60, 75, 85, 90, 95 o 100 %. Al 100 %, WEBP y AVIF se guardan sin pérdida |
+| Iniciar con Windows | Desactivado | Activado o desactivado |
+| Avisar cuando termine una tarea en segundo plano | Activado | Los errores se avisan siempre |
+| Avisar cuando haya una versión nueva | Activado | Consulta GitHub como mucho una vez al día; no descarga ni instala nada |
+| ExifTool | Se busca solo | **Elegir…** indica dónde está `exiftool.exe` |
+| Preajustes de imagen | Tres, desactivados | Formato, calidad y tamaño máximo. Los activados aparecen en la rueda de convertir |
+| Atajos de teclado | Los de la tabla anterior | Cualquier combinación con Ctrl o Alt |
+| Idioma | Automático (el de Windows) | Automático, español o inglés |
+
+**Comprimir** usa siempre su propia calidad, pensada para reducir tamaño.
 
 ### Línea de comandos
 
-Las mismas acciones de la rueda se pueden ejecutar sin interfaz:
-
 ```powershell
 FileTools.exe --run to:webp foto.jpg
+FileTools.exe --run preset:webp:80:1920 foto.jpg
 FileTools.exe --run tool:compress --log resultado.txt captura.png
 FileTools.exe --run tool:hash --log hashes.txt video.mp4
 ```
 
-Identificadores: `to:<ext>` y `tool:<compress|metadata|info|hash|nobg|background|redact|rotate|ocr|split|merge|count|mute|audio|gif|frame|normalize|mono|silence|extract>`, `act:zip`.
-`tool:info` y `tool:hash` escriben la tabla en el log (grupo, nombre y valor separados por tabuladores);
-`--panel tool:info <archivo>` abre la ventana sin la rueda y `--send <archivos…>` abre la ventana de enviar.
+Todas las acciones y opciones están en la [documentación](DOCUMENTACION.md#línea-de-comandos).
 
-### Limitaciones conocidas
+### Limitaciones
 
-- PDF → texto/DOCX usa OCR sobre la página renderizada, no el texto incrustado.
-- Comprimir, dividir, unir, rotar, censurar y limpiar metadatos de PDF rasterizan las páginas, así que el texto deja
-  de ser seleccionable. (ExifTool sólo oculta los metadatos de un PDF: la versión anterior sigue dentro del archivo.)
+- Al pasar un PDF a DOCX, TXT o MD se conserva el texto, no la maquetación (columnas, tablas, imágenes).
+- El texto de un PDF censurado deja de ser seleccionable. Modificar un PDF firmado invalida su firma digital.
+- Comprimir falla con un aviso si el resultado no ocupa menos que el original.
+- Vectorizar a SVG funciona mejor con logos, iconos y dibujos; las fotos quedan con aspecto de póster.
+- Quitar el fondo funciona mejor con un sujeto claro; en escenas muy cargadas puede dejar restos.
 - El efecto de cristal se calcula al abrir la rueda; si el fondo cambia mientras está abierta, no se actualiza.
+
+### Problemas frecuentes
+
+| Problema | Solución |
+|---|---|
+| La rueda no aparece | Pulsa la tecla después de empezar a arrastrar. Solo sale con archivos, no con texto ni enlaces |
+| El audio y el vídeo no funcionan | Instala ffmpeg. No hace falta reiniciar FileTools |
+| El otro dispositivo no carga la página | Comprueba que ambos están en la misma red, que esta es **privada** en Windows y que el firewall permite FileTools. Si el PC tiene varias redes, usa **Cambiar de red** |
+| «OCR no disponible» | Añade en Windows un idioma con reconocimiento óptico de caracteres |
+| Un atajo no funciona | Otra aplicación lo usa. Cámbialo en los ajustes |
+
+### Documentación
+
+- [Documentación completa](DOCUMENTACION.md)
+- [Historial de cambios](CHANGELOG.md)
 
 ## 🤝 Contribuciones 🤝
 
+Las contribuciones son bienvenidas: abre un [issue](https://github.com/FranciscoFdez05/FileTools/issues) para proponer cambios o informar de errores, o envía un pull request.
 
-Las contribuciones son bienvenidas: abre un issue para proponer cambios o informar de errores, o envía un pull
-request. Estructura del código:
-
-| Archivo | Contenido |
-|---|---|
-| [src/main.cpp](src/main.cpp) | Bandeja, hooks globales de ratón/teclado, atajo, modo CLI |
-| [src/wheel.cpp](src/wheel.cpp) | Rueda radial: ventana layered, cristal, destino OLE, arrastrar el resultado |
-| [src/editor.cpp](src/editor.cpp) | Editor de imágenes (ajustes, anotaciones, recorte, escala) |
-| [src/actions.cpp](src/actions.cpp) | Catálogo de acciones por tipo de archivo y su ejecución |
-| [src/image.cpp](src/image.cpp) | Imágenes con WIC + libwebp/libavif |
-| [src/pdf.cpp](src/pdf.cpp) | Render de PDF (Windows.Data.Pdf) y escritor de PDF |
-| [src/ocr.cpp](src/ocr.cpp) | OCR (Windows.Media.Ocr) y censura de datos sensibles |
-| [src/docs.cpp](src/docs.cpp) | DOCX, Markdown, HTML, TXT y PDF de texto |
-| [src/zip.cpp](src/zip.cpp) | ZIP (escritura y lectura con inflate propio) |
-| [src/media.cpp](src/media.cpp) | ffmpeg y tar.exe |
-| [src/bgremove.cpp](src/bgremove.cpp) | Quitar fondo: U²-Net con Windows ML y refinado del borde |
-| [src/vectorize.cpp](src/vectorize.cpp) | Vectorizar imágenes a SVG |
-| [src/svg.cpp](src/svg.cpp) | Rasterizar SVG con lunasvg (Direct2D como respaldo) |
-| [src/svgtext.cpp](src/svgtext.cpp) | Texto de los SVG con DirectWrite cuando se dibujan con Direct2D (que no lo dibuja) |
-| [src/fileinfo.cpp](src/fileinfo.cpp) | Hashes, metadatos (Windows y ExifTool) y limpieza de documentos de Office |
-| [src/infopanel.cpp](src/infopanel.cpp) | Ventana de hash y metadatos |
-| [src/sendpanel.cpp](src/sendpanel.cpp) | Ventana de enviar: QR, enlace, Bluetooth y Compartir |
-| [src/fileserver.cpp](src/fileserver.cpp) | Servidor HTTP para descargar los archivos desde la red local |
-| [src/qrcode.cpp](src/qrcode.cpp) | Generador de códigos QR |
-| [src/capture.cpp](src/capture.cpp) | Capturas de pantalla: selección ajustable, copiar, guardar y editar |
-| [src/launcher.cpp](src/launcher.cpp) | Programas de la Lanzadera |
-| [src/settingspanel.cpp](src/settingspanel.cpp) | Ventana de ajustes |
-| [src/glass.cpp](src/glass.cpp) | Estilo de cristal compartido por las ventanas |
-| [src/shellutil.cpp](src/shellutil.cpp) | Miniaturas, portapapeles, Explorador, compartir |
-| [src/floatshelf.cpp](src/floatshelf.cpp) | Tarjetas flotantes |
-| [res/](res/) | Icono, manifiesto, recursos de versión, `make-icon.ps1` para regenerar el icono y `icons.ttf`, los iconos de la interfaz (ver abajo) |
-
-### Iconos
-
-Los iconos de la interfaz son [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) de
-Microsoft (licencia MIT, [res/ICONS-LICENSE.txt](res/ICONS-LICENSE.txt)). Van incrustados en el ejecutable como
-una fuente reducida, `res/icons.ttf` (8 KB), así que no dependen de las fuentes instaladas. Para cambiar o añadir
-iconos, edita la tabla de [res/make-icon-font.py](res/make-icon-font.py) y regenera la fuente:
+Antes de enviarlo, comprueba que el proyecto compila y pasa las pruebas:
 
 ```powershell
-pip install fonttools
-python res\make-icon-font.py FluentSystemIcons-Regular.ttf FluentSystemIcons-Regular.json
+.\build.ps1 -Test
 ```
 
-El modelo `res/u2netp.onnx` de U²-Net se distribuye bajo licencia Apache 2.0
-([res/U2NET-LICENSE.txt](res/U2NET-LICENSE.txt)).
+Para publicar una versión se actualiza su número y el `CHANGELOG.md`, y se sube una etiqueta como `v1.4.0`; GitHub Actions compila, prueba y deja la release en borrador. Los pasos completos están en [Publicar una versión](DOCUMENTACION.md#publicar-una-versión).
 
 ## 📜 Licencia
 
-📄 Este proyecto está licenciado bajo la Licencia MIT. Consulta el archivo [`LICENSE`](LICENSE) para más detalles.
+FileTools se distribuye bajo la [licencia MIT](LICENSE). Incluye dos recursos de terceros:
 
+- [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons), de Microsoft, con [licencia MIT](res/ICONS-LICENSE.txt).
+- El modelo `u2netp` de [U²-Net](https://github.com/xuebinqin/U-2-Net), con [licencia Apache 2.0](res/U2NET-LICENSE.txt).
 
-**Developed with ❤️ by [Francisco](https://github.com/FranciscoFdez05)**
+**Licencias…**, en el menú de la bandeja, muestra también las de las bibliotecas que lleva dentro.
+
+---
+
+<p align="center">Developed with ❤ by <a href="https://github.com/FranciscoFdez05">Francisco</a></p>

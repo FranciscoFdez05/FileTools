@@ -233,7 +233,7 @@ void AppendPath(std::string& d, const std::vector<Pt>& p) {
 }  // namespace
 
 std::string VectorizeToSvg(const Image& src, int maxColors) {
-    if (src.w == 0 || src.h == 0) Fail(L"Imagen vacía");
+    if (src.w == 0 || src.h == 0) Fail(T(L"Imagen vacía"));
     // Tracing cost and file size grow with the pixel count; 1600 px keeps detail and stays fast.
     // Small images are enlarged first: their anti-aliased edges then trace as smooth sub-pixel
     // outlines instead of pixel staircases.
@@ -268,7 +268,7 @@ std::string VectorizeToSvg(const Image& src, int maxColors) {
     size_t step = std::max<size_t>(1, count / 120000);
     for (size_t i = 0; i < count; i += step)
         if (opaque[i]) samples.push_back(color[i]);
-    if (samples.empty()) Fail(L"La imagen es completamente transparente");
+    if (samples.empty()) Fail(T(L"La imagen es completamente transparente"));
     std::vector<Rgb> palette = BuildPalette(samples, std::max(2, maxColors));
 
     constexpr uint8_t kNone = 255;
@@ -356,7 +356,7 @@ std::string VectorizeToSvg(const Image& src, int maxColors) {
                  int(std::lround(std::clamp(c.g, 0.0f, 255.0f))), int(std::lround(std::clamp(c.b, 0.0f, 255.0f))));
         body += "<path fill=\"" + std::string(fill) + "\" fill-rule=\"evenodd\" d=\"" + d + "\"/>\n";
     }
-    if (body.empty()) Fail(L"No se pudo trazar ninguna forma");
+    if (body.empty()) Fail(T(L"No se pudo trazar ninguna forma"));
 
     char head[256];
     snprintf(head, sizeof(head),

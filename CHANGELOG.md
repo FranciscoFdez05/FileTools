@@ -1,5 +1,48 @@
 # Cambios
 
+## 1.4.0 - 2026-12-31
+
+### Cambiado
+
+- **Los PDF ya no se convierten en imagen** al unir, dividir, rotar, comprimir o limpiar metadatos: conservan el texto
+  seleccionable. Comprimir solo reduce las imágenes que llevan dentro. Extraer texto y convertir a DOCX, TXT o MD leen el texto del propio PDF; el OCR queda para
+  las páginas escaneadas.
+- Los archivos de descarga cambian de nombre. En lugar de `FileTools.exe` hay un instalador (`-setup.exe`) y un portable
+  (`-portable.exe`) para cada tipo de procesador.
+- La Lanzadera exige una pulsación más corta de Ctrl+Mayús: medio segundo en lugar de uno, y sin otras teclas, botones
+  ni rueda del ratón de por medio.
+
+### Añadido
+
+- **Instalador** para Windows, sin permisos de administrador: acceso en el menú Inicio, icono de escritorio opcional y
+  desinstalador. Las versiones siguientes se instalan encima y conservan los ajustes.
+- **Versiones para ARM de 64 bits y para Windows de 32 bits**, además de la de x64.
+- **Revisar antes de censurar.** Una ventana muestra las zonas detectadas y permite quitarlas o añadir otras antes de
+  guardar la copia.
+- **Cancelar y ver el progreso.** El centro de la rueda muestra el porcentaje, también con audio y vídeo, y un clic
+  cancela la tarea. Al salir de FileTools se detienen también ffmpeg y los demás procesos que haya abierto.
+- **Preajustes de imagen:** hasta tres combinaciones de formato, calidad y tamaño máximo que aparecen en la rueda de
+  convertir. Se eligen en los ajustes.
+- **Resultados recientes** en el menú de la bandeja, con los 10 últimos archivos creados.
+- **Interfaz en inglés**, automática según el idioma de Windows o elegida en los ajustes.
+- **Aviso de versión nueva.** Consulta GitHub como mucho una vez al día y no descarga nada. Se puede desactivar.
+- **Licencias…** en el menú de la bandeja muestra las licencias de los componentes incluidos.
+
+### Corregido
+
+- Crear un TAR o TAR.GZ fallaba con archivos cuyo nombre empieza por `@` o `-`.
+- Comprimir audio o vídeo podía dejar un archivo mayor que el original. Ahora avisa y no lo guarda.
+- FileTools podía fallar al salir después de haber usado la rueda.
+- Los ZIP guardan bien los nombres con caracteres como `€`. Si el `tar` de Windows no admite un nombre, por ejemplo en
+  otro alfabeto, el mensaje lo dice.
+- Una conversión interrumpida ya no deja un archivo a medias con el nombre definitivo.
+- La rueda ya no llega a verse al arrastrar texto, enlaces u otra cosa que no sean archivos. También reconoce mejor el
+  arrastre si la ventana de origen queda tapada o si la tecla se pulsa justo al empezar.
+- La Lanzadera y Ctrl+Alt+Espacio ya no se abren sobre un juego en ventana. Antes solo se evitaba a pantalla completa.
+- La Lanzadera no se abría con una ventana maximizada si la barra de tareas estaba oculta o en otro monitor.
+- Mayús, Ctrl o Alt podían quedarse «pulsadas» tras bloquear el equipo o un aviso de UAC: la rueda no salía o la
+  Lanzadera se abría con una sola tecla. AltGr ya no cuenta como Ctrl.
+
 ## 1.3.1
 
 ### Correcciones

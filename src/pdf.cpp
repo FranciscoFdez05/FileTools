@@ -25,8 +25,8 @@ PdfDocument OpenPdf(const fs::path& path) {
         return PdfDocument::LoadFromFileAsync(file).get();
     } catch (const hresult_error& e) {
         if (e.code() == HRESULT_FROM_WIN32(ERROR_WRONG_PASSWORD))
-            Fail(L"El PDF está protegido con contraseña");
-        Fail(L"No se pudo abrir el PDF: " + std::wstring(e.message()));
+            Fail(T(L"El PDF está protegido con contraseña"));
+        Fail(T(L"No se pudo abrir el PDF: ") + std::wstring(e.message()));
     }
 }
 
@@ -66,15 +66,18 @@ std::string Num(double v) {
 uint32_t PdfPageCount(const fs::path& path) { return OpenPdf(path).PageCount(); }
 
 void PdfRenderPages(const fs::path& path, double dpi,
-                    const std::function<void(uint32_t, uint32_t, Image&&)>& onPage) {
+                    const std::function<void(uint32_t, uint32_t, Image&&)>& onPage,
+                    const std::function<bool(uint32_t)>& wanted) {
     auto doc = OpenPdf(path);
     uint32_t count = doc.PageCount();
     for (uint32_t i = 0; i < count; ++i) {
+        CheckCancelled();
+        if (wanted && !wanted(i)) continue;
         Image img;
         try {
             img = RenderPage(doc.GetPage(i), dpi);
         } catch (const hresult_error& e) {
-            Fail(L"No se pudo renderizar la página " + std::to_wstring(i + 1) + L": " + std::wstring(e.message()));
+            Fail(T(L"No se pudo renderizar la página ") + std::to_wstring(i + 1) + L": " + std::wstring(e.message()));
         }
         onPage(i, count, std::move(img));
     }
@@ -145,6 +148,6 @@ std::string PdfWriter::Build() const {
 }
 
 void PdfWriter::Save(const fs::path& path) const {
-    if (pages_.empty()) Fail(L"El PDF no tiene páginas");
+    if (pages_.empty()) Fail(T(L"El PDF no tiene páginas"));
     WriteFileBytes(path, Build());
 }
