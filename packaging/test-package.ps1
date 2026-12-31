@@ -71,6 +71,7 @@ Assert ($installed.Count -eq 1) "la versión anterior queda instalada"
 $oldVersion = $installed[0].DisplayVersion
 $folder = $installed[0].InstallLocation.TrimEnd("\")
 New-Item -Force $settings | Out-Null
+if (-not (Test-Path $run)) { New-Item -Force $run | Out-Null }  # a new Windows account may lack it
 Set-ItemProperty $settings Quality 75 -Type DWord
 Set-ItemProperty $settings LauncherApps "C:\Windows\notepad.exe"
 Set-ItemProperty $run FileTools '"C:\Portable\FileTools.exe"'
