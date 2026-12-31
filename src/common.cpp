@@ -199,16 +199,31 @@ PartialFolder::~PartialFolder() {
     if (!keep_) fs::remove_all(dir_, ec);
 }
 
-// Children join a job object that Windows kills when our last handle to it goes away, however we exit.
-static HANDLE ChildJob() {
-    static HANDLE job = [] {
-        HANDLE j = CreateJobObjectW(nullptr, nullptr);
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if (j) SetInformationJobObject(j, JobObjectExtendedLimitInformation, &info, sizeof(info));
-        return j;
-    }();
+// Each child gets a job object that Windows kills when our handle to it goes away, however we exit. Its own
+// children are in it too: the ffmpeg.exe of Chocolatey or Scoop is only a launcher of the real one.
+static HANDLE CreateChildJob() {
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof(info));
     return job;
+}
+
+// Kills every process of the job and waits for them, so that they release their output files.
+static void KillChildJob(HANDLE job) {
+    struct {
+        JOBOBJECT_BASIC_PROCESS_ID_LIST list;
+        ULONG_PTR more[63];
+    } ids{};
+    std::vector<HANDLE> processes;
+    QueryInformationJobObject(job, JobObjectBasicProcessIdList, &ids, sizeof(ids), nullptr);
+    for (DWORD i = 0; i < ids.list.NumberOfProcessIdsInList; ++i)
+        if (HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, DWORD(ids.list.ProcessIdList[i]))) processes.push_back(p);
+    TerminateJobObject(job, 1);
+    for (HANDLE p : processes) {
+        WaitForSingleObject(p, 5000);
+        CloseHandle(p);
+    }
 }
 
 ProcessResult RunProcess(const fs::path& exe, const std::wstring& args, const fs::path& cwd, size_t maxOutput,
@@ -236,7 +251,8 @@ ProcessResult RunProcess(const fs::path& exe, const std::wstring& args, const fs
         CloseHandle(rd);
         Fail(T(L"No se pudo ejecutar ") + exe.filename().wstring());
     }
-    if (HANDLE job = ChildJob()) AssignProcessToJobObject(job, pi.hProcess);
+    HANDLE job = CreateChildJob();
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
 
@@ -261,8 +277,9 @@ ProcessResult RunProcess(const fs::path& exe, const std::wstring& args, const fs
     // Polling keeps the wait cancellable even while the child prints nothing.
     for (;;) {
         if (JobCancelled()) {
-            TerminateProcess(pi.hProcess, 1);
-            WaitForSingleObject(pi.hProcess, 5000);  // it must release its output file
+            if (job) KillChildJob(job);
+            TerminateProcess(pi.hProcess, 1);  // in case it could not join the job
+            WaitForSingleObject(pi.hProcess, 5000);
             cancelled = true;
             break;
         }
@@ -280,6 +297,7 @@ ProcessResult RunProcess(const fs::path& exe, const std::wstring& args, const fs
     GetExitCodeProcess(pi.hProcess, &result.exitCode);
     CloseHandle(rd);
     CloseHandle(pi.hProcess);
+    if (job) CloseHandle(job);
     if (cancelled) throw Cancelled{};
     return result;
 }
